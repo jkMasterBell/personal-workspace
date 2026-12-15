@@ -362,7 +362,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .mini-menu .mi:hover{background:rgba(var(--ovr),.06);color:var(--txt)}
 .mini-menu .mi.sel{background:var(--accent-dim);color:var(--accent);font-weight:600}
 
-/* ============ 通知面板（铃铛下拉 · 对齐 v6 状态稿 05/06/07） ============ */
+/* ============ 通知面板（铃铛下拉 · 数据派生自真实任务） ============ */
 .icon-btn.on{background:var(--accent-dim);color:var(--accent)}
 .icon-btn .notif-badge{position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;padding:0 4px;
   border-radius:8px;background:var(--red);color:#fff;font-size:9px;font-weight:700;line-height:16px;text-align:center;
@@ -1750,7 +1750,11 @@ function toast(msg,type){
   if(type==='warn')t.style.borderLeftColor='#d9a94f';
   $('toasts').appendChild(t);setTimeout(()=>t.remove(),3000);
 }
-function renderAll(){renderStats();renderGroups();renderStack();renderGantt();renderDetail();}
+function renderAll(){
+  renderStats();renderGroups();renderStack();renderGantt();renderDetail();
+  if(typeof updateNotifBadge==='function')updateNotifBadge();
+  if(notifOpen&&typeof renderNotifPanel==='function')renderNotifPanel();
+}
 
 /* v5 状态机控制：演示态切换 + 真实加载链路 */
 function setState(st){
@@ -1780,29 +1784,48 @@ function bootstrapState(){
   setTimeout(()=>{uiState='auto';renderAll();},300);
 }
 
-/* ============ 通知面板：接本地存储，不接真实来源 ============
-   数据键 pw_notifications_v1，结构 {schema_version,updated_at,records:[]}
-   三态：loading(骨架) / data(列表) / empty(空态)，可用 ?notif=loading|empty|data 演示 */
-const NOTIF_KEY='pw_notifications_v1';
+/* ============ 通知面板：从真实任务派生 ============
+   通知内容不单独持久化，每次由 data.tasks 实时计算：逾期 / 今天到期。
+   仅「已读」状态持久化到 pw_notif_read_v1（通知 id 数组），数据变化后通知自动更新。
+   三态：loading(骨架) / data(列表) / empty(空态)，可用 ?notif=loading|empty|data 调试 */
+const NOTIF_KEY='pw_notif_read_v1';
 let notifOpen=false,notifTimer=null;
 function notifEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function readNotifs(){
-  try{const raw=localStorage.getItem(NOTIF_KEY);if(!raw)return [];
-    const o=JSON.parse(raw);return Array.isArray(o.records)?o.records:[];
-  }catch(e){return [];}
+function readNotifRead(){
+  try{const o=JSON.parse(localStorage.getItem(NOTIF_KEY)||'[]');return Array.isArray(o)?o:[];}catch(e){return [];}
 }
+function writeNotifRead(ids){
+  try{localStorage.setItem(NOTIF_KEY,JSON.stringify(ids));}catch(e){}
+}
+/* 由真实任务生成通知：逾期 > 今天到期，按紧急程度排序 */
+function buildNotifs(){
+  const today=todayStr(),read=new Set(readNotifRead()),out=[];
+  const tasks=Array.isArray(data&&data.tasks)?data.tasks:[];
+  tasks.forEach(function(t){
+    if(!t||t.status==='completed')return;
+    const id=String(t.id||t.title||''),title=String(t.title||'未命名任务'),due=t.due_date||'';
+    // 每任务最多一条：逾期 > 今天到期（避免同一任务重复提醒）
+    if(due&&due<today){
+      const days=Math.round((new Date(today+'T12:00:00')-new Date(due+'T12:00:00'))/86400000);
+      out.push({id:'overdue:'+id,kind:'overdue',icon:'!',title:'任务已逾期 '+days+' 天',desc:title,time:due.slice(5),_sort:1000+days,_due:due});
+    }else if(due===today){
+      out.push({id:'due:'+id,kind:'due',icon:'⏱',title:'任务今天到期',desc:title,time:due.slice(5),_sort:500,_due:due});
+    }
+  });
+  out.sort(function(a,b){return b._sort-a._sort||String(a._due).localeCompare(String(b._due));});
+  out.forEach(function(n){n.unread=!read.has(n.id);delete n._sort;delete n._due;});
+  return out;
+}
+function readNotifs(){return buildNotifs();}
 function writeNotifs(records){
-  try{localStorage.setItem(NOTIF_KEY,JSON.stringify({schema_version:'1.0.0',updated_at:new Date().toISOString(),records}));}catch(e){}
-}
-/* 演示数据：对齐 v6 状态稿 05 的四条通知；仅在从未初始化时种入一次 */
-function seedNotifs(){
-  if(localStorage.getItem(NOTIF_KEY))return;
-  writeNotifs([
-    {id:'n1',kind:'due',icon:'⏱',title:'任务今天到期',desc:'整理 Worker 池调度方案 · 还剩 3 小时',time:'10:24',unread:true},
-    {id:'n2',kind:'assign',icon:'@',title:'姜坤 指派给你',desc:'核对 UPF 性能压测基线 · 截止 12-11',time:'09:12',unread:true},
-    {id:'n3',kind:'overdue',icon:'!',title:'任务已逾期 1 天',desc:'完成 NFVO 接口联调文档',time:'昨天',unread:false},
-    {id:'n4',kind:'syncfail',icon:'↻',title:'项目概览同步失败',desc:'网络连接超时，点击重新加载',time:'昨天',unread:false}
-  ]);
+  // 兼容原调用点：records 中 unread=false 的 id 记为已读，unread=true 的撤销已读
+  const set=new Set(readNotifRead());
+  (records||[]).forEach(function(n){
+    if(!n||!n.id)return;
+    if(n.unread===false)set.add(n.id);
+    else if(n.unread===true)set.delete(n.id);
+  });
+  writeNotifRead(Array.from(set));
 }
 function notifUnread(){return readNotifs().filter(n=>n.unread).length;}
 function updateNotifBadge(){
@@ -1842,7 +1865,7 @@ function renderNotifPanel(){
   else if(st==='empty'||!list.length){
     body='<div class="notif-empty"><div class="ne-ic">✓</div>'+
       '<div class="ne-t">暂时没有新通知</div>'+
-      '<div class="ne-d">有新任务或指派时会在这里提醒</div></div>';
+      '<div class="ne-d">任务到期或逾期时会在这里提醒</div></div>';
   }else{
     body='<div class="notif-list">'+list.map(notifItemHTML).join('')+'</div>';
   }
@@ -1858,7 +1881,7 @@ function renderNotifPanel(){
     updateNotifBadge();renderNotifPanel();toast('已将全部通知标为已读');
   };
   const va=$('notifViewAll');
-  if(va)va.onclick=()=>{closeNotif();toast('通知中心：本地演示数据，共 '+list.length+' 条');};
+  if(va)va.onclick=()=>{closeNotif();toast('通知来自真实任务：共 '+list.length+' 条');};
   p.querySelectorAll('.notif-item').forEach(el=>{
     el.onclick=()=>{
       const id=el.getAttribute('data-nid');
@@ -2083,15 +2106,9 @@ document.addEventListener('pw:tasks-changed',()=>{
   if(selectedId&&!data.tasks.some(x=>x.id===selectedId))selectedId=null;
   renderAll();
 });
-/* 设置中心修改「我的名称」后，立即刷新侧栏与看板筛选 */
-document.addEventListener('pw:me-changed',()=>{
-  if(window.UserCtl)UserCtl.apply();
-  renderAll();
-});
 renderNav();
 refreshThemeBtn();
 if(window.BrandCtl)BrandCtl.apply();
-seedNotifs();
 updateNotifBadge();
 bootstrapState();
 bind();
