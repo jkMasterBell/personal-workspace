@@ -981,10 +981,11 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 <!-- 通知面板挂载到根层，脱离 topbar 的层叠上下文，避免被 detail 列遮挡 -->
 <div class="notif-panel" id="notifPanel" hidden></div>
 
-<!-- 新增任务弹窗 -->
+<!-- 新增 / 编辑任务弹窗（共用，nEditId 为空=新增，非空=编辑） -->
 <div class="modal" id="newModal">
   <div class="mbox">
-    <h2>新增任务</h2>
+    <h2 id="nModalTitle">新增任务</h2>
+    <input type="hidden" id="nEditId" value="">
     <div class="fld"><label>标题 *</label><input id="nTitle" placeholder="输入任务标题"></div>
     <div class="fld"><label>描述</label><textarea id="nDesc" placeholder="补充上下文（可选）"></textarea></div>
     <div class="row2">
@@ -1660,21 +1661,23 @@ function renderDetail(){
   if($('aiPlan'))$('aiPlan').onclick=()=>toast('执行清单已生成（本地演示）');
   if(viewingProj)$('dBackProj').onclick=()=>{renderProjectDetail(viewingProj);openDetail();};
   $('dEdit').onclick=()=>{
-    // 统一走内嵌任务表弹窗，不再整页跳转
-    showEmbed('task');
-    let tries=0;
-    const open=()=>{
-      const api=window.PwTaskEmbed;
-      if(!api){
-        if(++tries<20){setTimeout(open,50);}
-        else toast('任务表尚未就绪，请稍后重试','warn');
-        return;
-      }
-      api.reload();
-      if(!api.has(t.id)){toast('未找到该任务（可能尚未同步到任务表）','warn');return;}
-      api.edit(t.id);
-    };
-    setTimeout(open,0);
+    // 复用「新增任务」弹窗直接编辑，不跳转到任务管理页
+    const sel=$('nProj');
+    if(sel){
+      const opts=window.PwSync&&PwSync.projectOptions?PwSync.projectOptions(data.tasks):[];
+      sel.innerHTML='<option value="">无</option>';
+      opts.forEach(function(x){var o=document.createElement('option');o.value=x.value;o.textContent=x.label;sel.appendChild(o);});
+      const pv=(window.PwSync?PwSync.canonicalProject(t.project):(t.project||''))||'';
+      sel.value=pv;
+    }
+    $('nEditId').value=t.id||'';
+    if($('nModalTitle'))$('nModalTitle').textContent='编辑任务';
+    $('nSave').textContent='保存修改';
+    $('nTitle').value=t.title||'';
+    $('nDesc').value=t.description||'';
+    $('nPri').value=t.priority||'P2';
+    $('nDue').value=t.due_date||'';
+    $('newModal').classList.add('open');setTimeout(()=>$('nTitle').focus(),50);
   };
   $('dDone').onclick=()=>{
     const o=readKey(KEYS.tasks),rec=o.find(x=>x.id===t.id);
@@ -1978,6 +1981,10 @@ function bind(){
       opts.forEach(function(x){var o=document.createElement('option');o.value=x.value;o.textContent=x.label;sel.appendChild(o);});
       sel.value=cur;
     }
+    // 重置为新增模式
+    $('nEditId').value='';
+    if($('nModalTitle'))$('nModalTitle').textContent='新增任务';
+    $('nSave').textContent='保存任务';
     $('newModal').classList.add('open');setTimeout(()=>$('nTitle').focus(),50);
   };
   $('nCancel').onclick=()=>$('newModal').classList.remove('open');
@@ -2037,24 +2044,36 @@ function bind(){
 function saveNewTask(){
   const title=$('nTitle').value.trim();
   if(!title){toast('请输入任务标题','warn');return;}
-  const me=window.UserCtl?UserCtl.get():'本地用户';
-  const rec={
-    id:'task_'+Date.now().toString(36),title,description:$('nDesc').value,
-    priority:$('nPri').value,status:'pending',due_date:$('nDue').value||null,
-    project:$('nProj').value.trim(),tags:[],
-    assignee:$('nAssignee').value.trim()||me,
-    participants:$('nParticipants').value.split(/[,，]/).map(function(s){return s.trim();}).filter(Boolean),
-    created_at:new Date().toISOString()
-  };
-  const o=readKey(KEYS.tasks);o.push(rec);
-  localStorage.setItem(KEYS.tasks,JSON.stringify({schema_version:'1.0.0',updated_at:new Date().toISOString(),records:o}));
-  data=localData();selectedId=rec.id;
+  const o=readKey(KEYS.tasks),editId=$('nEditId').value,now=new Date().toISOString();
+  if(editId){
+    // 编辑：在原记录基础上覆盖，保留状态/标签/时间等未在本弹窗暴露的字段
+    const i=o.findIndex(x=>x.id===editId);
+    if(i<0){toast('任务不存在或已被删除','err');$('newModal').classList.remove('open');return;}
+    const old=o[i];
+    o[i]=Object.assign({},old,{
+      title:title,description:$('nDesc').value,
+      priority:$('nPri').value,due_date:$('nDue').value||null,
+      project:$('nProj').value.trim(),updated_at:now
+    });
+    delete o[i].assignee;delete o[i].participants;
+    selectedId=editId;
+  }else{
+    const rec={
+      id:'task_'+Date.now().toString(36),title,description:$('nDesc').value,
+      priority:$('nPri').value,status:'pending',due_date:$('nDue').value||null,
+      project:$('nProj').value.trim(),tags:[],
+      created_at:now
+    };
+    o.push(rec);selectedId=rec.id;
+  }
+  localStorage.setItem(KEYS.tasks,JSON.stringify({schema_version:'1.0.0',updated_at:now,records:o}));
+  data=localData();
   $('newModal').classList.remove('open');
-  $('nTitle').value='';$('nDesc').value='';$('nDue').value='';$('nProj').value='';
-  $('nAssignee').value='';$('nParticipants').value='';
+  $('nTitle').value='';$('nDesc').value='';$('nDue').value='';$('nProj').value='';$('nEditId').value='';
   renderAll();
+  window.dispatchEvent(new CustomEvent('pw:tasks-changed'));
   if(window.PwSync&&PwSync.refreshProjectMirror)PwSync.refreshProjectMirror().catch(function(){});
-  toast('任务已保存；授权数据目录后会自动同步到项目目录');
+  toast(editId?'修改已保存':'任务已保存；授权数据目录后会自动同步到项目目录');
 }
 
 /* ============ 启动 ============ */
