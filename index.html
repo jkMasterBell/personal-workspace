@@ -485,8 +485,8 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .gbar.blue{background:linear-gradient(90deg,#6b9fe8,#3a6fae);color:#fff}
 .gbar.violet{background:linear-gradient(90deg,#9b8ae0,#6b5cb0);color:#fff}
 .gbar.amber{background:linear-gradient(90deg,#d9a94f,#a97f32);color:#181408}
-.today-line{position:absolute;top:0;bottom:0;width:2px;background:var(--accent);box-shadow:0 0 10px var(--accent);z-index:5}
-.today-line::after{content:"今天";position:absolute;top:-1px;left:-13px;font-size:9px;color:#041812;background:var(--accent);padding:1px 5px;border-radius:5px}
+.today-line{position:absolute;top:0;bottom:0;width:2px;background:var(--red);box-shadow:0 0 10px var(--red);z-index:5}
+.today-line::after{content:"今天";position:absolute;top:-1px;left:-13px;font-size:9px;color:#fff;background:var(--red);padding:1px 5px;border-radius:5px}
 
 /* ============ 右侧智能详情面板 ============ */
 .detail{
@@ -724,7 +724,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .gbar.blue{background:linear-gradient(90deg,var(--blue),#3a6fae)}
 .gbar.violet{background:linear-gradient(90deg,var(--violet),#6b5cb0)}
 .gbar.amber{background:linear-gradient(90deg,var(--amber),#a97f32)}
-.today-line::after{color:#041812}
+.today-line::after{color:#fff}
 
 /* 6) 控件内凹玻璃 */
 .search,.tabs,.icon-btn,.mini-btn,.chip,.fld input,.fld select,.fld textarea{
@@ -965,8 +965,9 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
     <div class="fld"><label>描述</label><textarea id="nDesc" placeholder="补充上下文（可选）"></textarea></div>
     <div class="row2">
       <div class="fld"><label>优先级</label><select id="nPri"><option value="P0">高</option><option value="P1">中</option><option value="P2" selected>低</option><option value="P3">最低</option></select></div>
-      <div class="fld"><label>截止日期</label><input type="date" id="nDue"></div>
+      <div class="fld"><label>开始日期</label><input type="date" id="nStart"></div>
     </div>
+    <div class="fld"><label>截止日期</label><input type="date" id="nDue"></div>
     <div class="fld"><label>所属项目 / 分组</label><select id="nProj"><option value="">无</option></select></div>
     <div class="mfoot"><button id="nCancel">取消</button><button class="go" id="nSave">保存任务</button></div>
   </div>
@@ -1516,7 +1517,17 @@ function renderGantt(){
   const dayIdx=d=>{const x=days.indexOf(d);return x<0?(d<days[0]?0:13):x;};
   const dObj=d=>new Date(d+'T12:00:00');
   const fmtDay=d=>d.slice(5).replace('-','/');
-  $('ganttMonth').textContent=fmtDay(days[0])+' – '+fmtDay(days[12]);
+  // 工期跨度：优先 start_date；缺失时按创建日兜底，再退化为截止日前两天
+  function ganttSpan(x){
+    const due=x.due_date||'';
+    let s=x.start_date||'';
+    if(!s&&x.created_at)s=String(x.created_at).slice(0,10);
+    if(!s)s=due?shiftDate(due,-2):t;
+    if(due&&s>due)s=due;
+    const e=due||s;
+    return [s,e>=s?e:s];
+  }
+  $('ganttMonth').textContent=fmtDay(days[0])+' – '+fmtDay(days[13]);
   const pc={};(data.projects||[]).forEach(x=>{if(x.id)pc[x.id]=x.color||'#5ed0a8';});
   // 左侧：任务列表
   ts.forEach(x=>{
@@ -1540,7 +1551,7 @@ function renderGantt(){
   // 任务工期条
   ts.forEach(x=>{
     const row=document.createElement('div');row.className='gantt-row';
-    const s=dayIdx(x.start_date||x.due_date||days[0]),en=dayIdx(x.due_date||x.start_date||days[0]);
+    const sp=ganttSpan(x),s=dayIdx(sp[0]),en=dayIdx(sp[1]);
     const left=s/14*100,width=Math.max(1,en-s+1)/14*100;
     const bar=document.createElement('div');bar.className='gbar';
     bar.style.left='calc('+left+'% + 2px)';bar.style.width='calc('+width+'% - 4px)';
@@ -1549,9 +1560,9 @@ function renderGantt(){
     if(c==='#6b9fe8')bar.classList.add('blue');
     if(c==='#9b8ae0')bar.classList.add('violet');
     if(c==='#d9a94f')bar.classList.add('amber');
-    bar.textContent=x.title+' '+((x.start_date||x.due_date||'').slice(5)||'—')+' → '+((x.due_date||'').slice(5)||'未定');
+    bar.textContent=x.title+' '+sp[0].slice(5)+' → '+sp[1].slice(5);
     bar.style.top='9px';
-    bar.title=x.title+'｜'+(x.start_date||'未设开始')+' → '+(x.due_date||'未设截止')+'（点击查看）';
+    bar.title=x.title+'｜'+sp[0]+' → '+sp[1]+(x.start_date?'':'（开始日未设，按创建日推定）')+'（点击查看）';
     bar.onclick=()=>openGanttTask(x.id);
     row.appendChild(bar);grid.appendChild(row);
   });
@@ -1626,6 +1637,7 @@ function renderDetail(){
     $('nTitle').value=t.title||'';
     $('nDesc').value=t.description||'';
     $('nPri').value=t.priority||'P2';
+    $('nStart').value=t.start_date||'';
     $('nDue').value=t.due_date||'';
     $('newModal').classList.add('open');setTimeout(()=>$('nTitle').focus(),50);
   };
@@ -1958,6 +1970,7 @@ function bind(){
     $('nEditId').value='';
     if($('nModalTitle'))$('nModalTitle').textContent='新增任务';
     $('nSave').textContent='保存任务';
+    $('nStart').value='';
     $('newModal').classList.add('open');setTimeout(()=>$('nTitle').focus(),50);
   };
   $('nCancel').onclick=()=>$('newModal').classList.remove('open');
@@ -2006,7 +2019,7 @@ function bind(){
   // 今天：甘特图高亮今日并提示
   $('btnToday').onclick=()=>{
     const line=document.querySelector('.today-line');
-    if(line){line.style.boxShadow='0 0 0 3px rgba(94,208,168,.35)';setTimeout(()=>line.style.boxShadow='',1600);}
+    if(line){line.style.boxShadow='0 0 0 3px rgba(224,106,114,.35)';setTimeout(()=>line.style.boxShadow='',1600);}
     toast('已定位今天：'+todayStr());
   };
   // 通知铃铛：打开/关闭本地通知面板
@@ -2025,7 +2038,7 @@ function saveNewTask(){
     const old=o[i];
     o[i]=Object.assign({},old,{
       title:title,description:$('nDesc').value,
-      priority:$('nPri').value,due_date:$('nDue').value||null,
+      priority:$('nPri').value,start_date:$('nStart').value||null,due_date:$('nDue').value||null,
       project:$('nProj').value.trim(),updated_at:now
     });
     delete o[i].assignee;delete o[i].participants;
@@ -2033,7 +2046,7 @@ function saveNewTask(){
   }else{
     const rec={
       id:'task_'+Date.now().toString(36),title,description:$('nDesc').value,
-      priority:$('nPri').value,status:'pending',due_date:$('nDue').value||null,
+      priority:$('nPri').value,status:'pending',start_date:$('nStart').value||null,due_date:$('nDue').value||null,
       project:$('nProj').value.trim(),tags:[],
       created_at:now
     };
@@ -2042,7 +2055,7 @@ function saveNewTask(){
   localStorage.setItem(KEYS.tasks,JSON.stringify({schema_version:'1.0.0',updated_at:now,records:o}));
   data=localData();
   $('newModal').classList.remove('open');
-  $('nTitle').value='';$('nDesc').value='';$('nDue').value='';$('nProj').value='';$('nEditId').value='';
+  $('nTitle').value='';$('nDesc').value='';$('nStart').value='';$('nDue').value='';$('nProj').value='';$('nEditId').value='';
   renderAll();
   window.dispatchEvent(new CustomEvent('pw:tasks-changed'));
   if(window.PwSync&&PwSync.refreshProjectMirror)PwSync.refreshProjectMirror().catch(function(){});
