@@ -2932,10 +2932,19 @@ window.addEventListener('pw:project-registry-changed',function(){rebuildIndex();
 
 
 </style>
+<style>
+#em-note{position:relative}
+#em-note .note-dropzone{position:absolute;inset:0;z-index:80;display:none;align-items:center;justify-content:center;border:2px dashed var(--accent);border-radius:12px;background:rgba(34,139,230,.10);backdrop-filter:blur(2px);color:var(--accent);pointer-events:none}
+#em-note.drop-active .note-dropzone{display:flex}
+#em-note .note-dropzone .dz-inner{display:flex;flex-direction:column;align-items:center;gap:8px;padding:24px 32px;border-radius:16px;background:var(--bg-primary);box-shadow:var(--card-shadow);font-weight:700;font-size:16px}
+#em-note .note-dropzone .dz-icon{font-size:30px;line-height:1}
+#em-note .note-dropzone .dz-sub{font-size:12px;font-weight:400;color:var(--text-muted)}
+</style>
 
 
 
 <div class="em-note" id="em-note"><div class="sync-status" style="display:none"><span class="sync-dot" id="syncDot"></span><span id="syncText"></span></div>
+  <div class="note-dropzone" id="noteDropzone"><div class="dz-inner"><div class="dz-icon">⇩</div><div>松开鼠标，自动添加为笔记</div><div class="dz-sub">支持文本读取正文 · 文件夹递归导入</div></div></div>
   <div class="toolbar">
     <input class="input search" id="search" placeholder="🔍 全文搜索：标题 / 正文 / 标签 / 来源…">
     <select class="select" id="fCategory"><option value="">全部分类</option></select>
@@ -2945,6 +2954,8 @@ window.addEventListener('pw:project-registry-changed',function(){rebuildIndex();
     <button class="btn" id="btnExport">导出JSON</button>
     <button class="btn" id="btnCsv">导出CSV</button>
     <button class="btn" id="btnImport">导入</button>
+    <button class="btn" id="btnFolder">选择文件夹</button>
+    <input type="file" id="folderInput" webkitdirectory directory multiple hidden>
   </div>
 
   <div class="note-stage">
@@ -3083,6 +3094,12 @@ async function openLocalFile(fp){
   }
   const o=await resp.json().catch(()=>({}));
   if(o.ok){toast('已用系统程序打开');return true;}
+  if(o.error==='file not found'){
+    toast('打开失败：工作台目录下找不到 '+fp+'（拖入文件请确认已复制到 files/，或手动补完整路径）','err',{label:'复制路径',fn:()=>{
+      navigator.clipboard&&navigator.clipboard.writeText(fp).then(()=>toast('路径已复制')).catch(()=>toast('复制失败','err'));
+    }});
+    return false;
+  }
   toast('打开失败：'+(o.error||('HTTP '+resp.status)),'err');return false;
 }
 
@@ -3440,6 +3457,104 @@ function focusDoc(doc){
   if(card){card.classList.add('doc-hit');card.scrollIntoView({behavior:'smooth',block:'center'});toast('已定位来源 '+doc);}
 }
 
+/* ===== 拖放 / 文件夹自动建笔记 ===== */
+const TEXT_EXT=new Set(['md','markdown','txt','log','json','jsonl','yaml','yml','toml','ini','cfg','conf','csv','js','jsx','ts','tsx','py','java','c','h','cpp','hpp','cs','go','rs','php','rb','sh','bat','ps1','sql','html','htm','css','scss','less','xml','svg']);
+const CODE_EXT=new Set(['js','jsx','ts','tsx','py','java','c','h','cpp','hpp','cs','go','rs','php','rb','sh','bat','ps1','sql','html','htm','css','scss','less']);
+const REF_EXT=new Set(['pdf','doc','docx','xls','xlsx','ppt','pptx','png','jpg','jpeg','gif','bmp','webp','svg']);
+function extOf(name){const m=String(name||'').match(/\.([^.]+)$/);return m?m[1].toLowerCase():'';}
+function catFor(ext){if(CODE_EXT.has(ext))return '代码片段';if(REF_EXT.has(ext))return '参考资料';return '技术笔记';}
+function noteKey(title,path){return String(path||'')+'\u0000'+String(title||'');}
+function readFileText(file){
+  return new Promise(resolve=>{
+    if(!file||file.size>2*1024*1024){resolve('');return;}
+    const fr=new FileReader();
+    fr.onload=()=>resolve(String(fr.result||''));
+    fr.onerror=()=>resolve('');
+    fr.readAsText(file);
+  });
+}
+async function walkEntry(entry,prefix){
+  if(entry.isFile)return new Promise(resolve=>entry.file(f=>resolve([{file:f,path:prefix+f.name}]),()=>resolve([])));
+  if(!entry.isDirectory)return [];
+  const reader=entry.createReader(),out=[];
+  for(;;){
+    const batch=await new Promise(resolve=>reader.readEntries(resolve,()=>resolve([])));
+    if(!batch.length)break;
+    for(const child of batch)out.push(...await walkEntry(child,prefix+entry.name+'/'));
+  }
+  return out;
+}
+async function collectDropItems(dt){
+  if(!dt)return [];
+  const items=dt.items?Array.from(dt.items):[];
+  const entries=items.map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry()).filter(Boolean);
+  if(!entries.length)return Array.from(dt.files||[]).map(f=>({file:f,path:f.name}));
+  const out=[];
+  for(const e of entries)out.push(...await walkEntry(e,''));
+  return out;
+}
+function hasFiles(e){return !!(e.dataTransfer&&Array.from(e.dataTransfer.types||[]).indexOf('Files')>=0);}
+async function saveDroppedFile(file,relPath){
+  if(!file||file.size>50*1024*1024)return null;
+  const parts=String(relPath||file.name).replace(/\\/g,'/').split('/').map(s=>s.replace(/[<>:"|?*]/g,'_')).filter(Boolean);
+  const key=parts.join('/')||file.name;
+  const data=await new Promise(resolve=>{
+    const fr=new FileReader();
+    fr.onload=()=>resolve(String(fr.result||'').split(',')[1]||'');
+    fr.onerror=()=>resolve('');
+    fr.readAsDataURL(file);
+  });
+  if(!data)return null;
+  try{
+    const resp=await fetch('http://127.0.0.1:8081/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:key,data})});
+    const o=await resp.json().catch(()=>({}));
+    return o.ok?('files/'+key):null;
+  }catch(e){return null;}
+}
+async function addDroppedNotes(items){
+  items=(items||[]).filter(x=>x&&x.file);
+  if(!items.length){toast('没有可导入的文件','err');return;}
+  const existing=new Map();
+  records.forEach(r=>{
+    existing.set(noteKey(r.title,r.source_file||''),r);
+    if(r.source_file)existing.set(noteKey(r.title,String(r.source_file).split(/[\\/]/).pop()),r);
+  });
+  const added=[],updated=[],stamp=nowISO();let skipped=0,savedCount=0,failedSave=0;
+  for(const it of items){
+    const file=it.file,path=it.path||file.name,base=file.name;
+    const ext=extOf(base);
+    const title=base.replace(/\.[^.]+$/,'').trim()||base;
+    const kp=noteKey(title,path),kb=noteKey(title,base);
+    const found=existing.get(kp)||existing.get(kb);
+    if(found&&String(found.source_file||'').indexOf('files/')===0){skipped++;continue;}
+    const text=TEXT_EXT.has(ext)?await readFileText(file):'';
+    const saved=await saveDroppedFile(file,path);if(saved)savedCount++;else failedSave++;
+    const source=saved||path;
+    const body='> 来源文件：'+source+'\n\n'+(text||'（二进制或未读取的正文，可在此补充摘要。）');
+    let target=found;
+    if(target){
+      target.source_file=source;
+      target.content_md=String(target.content_md||'').replace(/^> 来源文件：.*\n/,'> 来源文件：'+source+'\n');
+      target.updated_at=stamp;updated.push(target);
+    }else{
+      target={id:genId(),title,category:catFor(ext),project:'',content_md:body,source_file:source,link:'',tags:['文件导入',ext||'文件'],created_at:stamp,updated_at:stamp,extra:{}};
+      records.push(target);added.push(target);
+    }
+    existing.set(kp,target);existing.set(kb,target);
+  }
+  if(!added.length&&!updated.length){toast('已存在相同笔记，跳过 '+skipped+' 个文件');return;}
+  await persist();
+  const parts=[];
+  if(added.length)parts.push('新增 '+added.length+' 条');
+  if(updated.length)parts.push('修复来源 '+updated.length+' 条');
+  if(savedCount)parts.push(savedCount+' 个文件已复制到 files/');
+  if(failedSave)parts.push(failedSave+' 个文件未复制（可能超限或服务未启动）');
+  if(skipped)parts.push('跳过重复 '+skipped+' 条');
+  toast('笔记处理完成：'+parts.join('，'));
+  const first=added[0]||updated[0];
+  if(first)setTimeout(()=>openModal(first.id),120);
+}
+
 /* ===== 绑定 ===== */
 function bind(){
   $('search').addEventListener('input',e=>{filters.q=e.target.value;render();});
@@ -3462,6 +3577,20 @@ function bind(){
   $('btnImport').onclick=()=>$('importModal').classList.add('open');
   $('btnImportCancel').onclick=()=>$('importModal').classList.remove('open');
   $('btnImportDo').onclick=doImport;
+  if($('btnFolder'))$('btnFolder').onclick=()=>{const f=$('folderInput');if(f)f.click();};
+  const folderInput=$('folderInput');
+  if(folderInput)folderInput.addEventListener('change',async e=>{
+    const files=Array.from(e.target.files||[]).map(f=>({file:f,path:f.webkitRelativePath||f.name}));
+    await addDroppedNotes(files);e.target.value='';
+  });
+  let dragDepth=0;
+  root.addEventListener('dragenter',e=>{if(!hasFiles(e))return;e.preventDefault();dragDepth++;root.classList.add('drop-active');});
+  root.addEventListener('dragover',e=>{if(!hasFiles(e))return;e.preventDefault();e.dataTransfer.dropEffect='copy';});
+  root.addEventListener('dragleave',e=>{if(!hasFiles(e))return;dragDepth=Math.max(0,dragDepth-1);if(!dragDepth)root.classList.remove('drop-active');});
+  root.addEventListener('drop',async e=>{
+    if(!hasFiles(e))return;e.preventDefault();dragDepth=0;root.classList.remove('drop-active');
+    const items=await collectDropItems(e.dataTransfer);await addDroppedNotes(items);
+  });
   $('importModal').addEventListener('click',e=>{if(e.target===$('importModal'))$('importModal').classList.remove('open');});
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'){closeModal();$('importModal').classList.remove('open');}

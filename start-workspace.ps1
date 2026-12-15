@@ -1,11 +1,25 @@
-param([switch]$NoBrowser)
+﻿param([switch]$NoBrowser)
 
-$ErrorActionPreference = 'SilentlyContinue'
+# 注意：本文件必须保存为 UTF-8 with BOM。Windows PowerShell 5.1 对无 BOM 的 UTF-8
+# 会按 GBK 解码，中文注释会变成乱码并破坏语法，导致整个脚本静默不执行。
+$ErrorActionPreference = 'Stop'
 
 # 根目录由脚本自身位置推导，克隆到任意路径都能启动
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $root) { $root = (Get-Location).Path }
 $url  = 'http://127.0.0.1:8080/'
+$logFile = Join-Path $root 'autostart.log'
+
+function Write-Log {
+    param([string]$Level, [string]$Message)
+    $line = '[{0}] [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
+    Write-Output $line
+    try {
+        Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8 -ErrorAction Stop
+    } catch {
+        Write-Output ("[WARN] 无法写入日志文件: " + $_.Exception.Message)
+    }
+}
 
 function Test-Port {
     param([int]$Port)
@@ -28,7 +42,6 @@ function Resolve-NodeExe {
         $source = @($cmd.Source) | Select-Object -First 1
         if ($source) { return $source }
     }
-
     $candidates = @(
         'C:\Program Files\nodejs\node.exe',
         'C:\Program Files (x86)\nodejs\node.exe',
@@ -40,26 +53,54 @@ function Resolve-NodeExe {
     return $null
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $root 'index.html'))) {
-    throw "PersonalWorkspace root not found (index.html missing): $root"
-}
+Write-Log 'INFO' '===== 启动脚本开始 ====='
 
-# 优先用 Node 一键启动器（纯内置模块，零依赖）拉起 8080 + 8081
-$nodeExe = Resolve-NodeExe
-if ($nodeExe -and (Test-Path -LiteralPath (Join-Path $root 'lib/serve.js'))) {
-    if (-not (Test-Port 8080) -or -not (Test-Port 8081)) {
-        Start-Process -FilePath $nodeExe -WindowStyle Hidden -WorkingDirectory $root -ArgumentList @('lib/serve.js')
-        $null = Wait-Port 8080 15000
-        $null = Wait-Port 8081 10000
+try {
+    if (-not (Test-Path -LiteralPath (Join-Path $root 'index.html'))) {
+        throw "PersonalWorkspace 根目录无效（缺少 index.html）: $root"
     }
-} else {
-    # 降级：仅静态服务（npx 会在首次临时下载 http-server）
-    if (-not (Test-Port 8080)) {
-        Start-Process -FilePath 'cmd.exe' -WindowStyle Hidden -WorkingDirectory $root -ArgumentList @('/c','npx.cmd','http-server','.','-p','8080','-a','127.0.0.1','-c-1')
-        $null = Wait-Port 8080 15000
-    }
-}
+    Write-Log 'INFO' "根目录: $root"
 
-if (-not $NoBrowser) {
-    Start-Process 'explorer.exe' -ArgumentList $url
+    $nodeExe = Resolve-NodeExe
+    if (-not $nodeExe) { throw '未找到 node.exe，无法启动服务' }
+    Write-Log 'INFO' "Node: $nodeExe"
+
+    $serveJs = Join-Path $root 'lib/serve.js'
+    $p8080 = Test-Port 8080
+    $p8081 = Test-Port 8081
+    Write-Log 'INFO' "启动前端口状态: 8080=$p8080 8081=$p8081"
+
+    if ((Test-Path -LiteralPath $serveJs) -and $nodeExe) {
+        if ((-not $p8080) -or (-not $p8081)) {
+            Write-Log 'INFO' '启动 lib/serve.js（一键拉起 8080 + 8081）'
+            Start-Process -FilePath $nodeExe -WindowStyle Hidden -WorkingDirectory $root -ArgumentList @('lib/serve.js')
+            $ok8080 = Wait-Port 8080 15000
+            $ok8081 = Wait-Port 8081 10000
+            Write-Log 'INFO' "等待端口结果: 8080=$ok8080 8081=$ok8081"
+            if ((-not $ok8080) -or (-not $ok8081)) {
+                throw ('服务启动后端口未就绪: 8080=' + $ok8080 + ' 8081=' + $ok8081)
+            }
+        } else {
+            Write-Log 'INFO' '两个端口均已在监听，跳过启动（复用现有服务）'
+        }
+    } else {
+        Write-Log 'WARN' '未找到 lib/serve.js，降级为仅启动静态服务'
+        if (-not $p8080) {
+            Start-Process -FilePath 'cmd.exe' -WindowStyle Hidden -WorkingDirectory $root -ArgumentList @('/c','npx.cmd','http-server','.','-p','8080','-a','127.0.0.1','-c-1')
+            if (-not (Wait-Port 8080 15000)) { throw '降级静态服务 8080 启动失败' }
+            Write-Log 'WARN' '降级静态服务已启动（无 8081 文件桥接）'
+        }
+    }
+
+    if (-not $NoBrowser) {
+        Write-Log 'INFO' "打开浏览器: $url"
+        Start-Process 'explorer.exe' -ArgumentList $url
+    }
+    Write-Log 'INFO' '===== 启动完成（成功）====='
+} catch {
+    $msg = $_.Exception.Message
+    Write-Log 'ERROR' ("启动失败: " + $msg)
+    $trace = $_.ScriptStackTrace
+    if ($trace) { Write-Log 'ERROR' ("调用栈: " + ($trace -replace "`r?`n", ' | ')) }
+    throw
 }

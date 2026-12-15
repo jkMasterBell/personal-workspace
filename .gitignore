@@ -13,6 +13,9 @@ data/*/tasks.json
 data/*/notes.json
 data/*/knowledge.json
 
+# === 拖入的原始文件副本（本地资产，不入库）===
+files/
+
 # === 备份与历史快照（含个人数据，不入库）===
 backups/
 
