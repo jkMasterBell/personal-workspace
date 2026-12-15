@@ -5,13 +5,15 @@ yarn-debug.log*
 yarn-error.log*
 package-lock.json
 
-# === 运行时数据副本（保留空模板 JSON，忽略按项目拆出的镜像目录）===
+# === 运行时数据副本（含真实个人数据，全部不入库；工作台运行时自动创建）===
+data/*.json
 data/proj_*/
 data/_*__*/
 data/*/project.json
 data/*/tasks.json
 data/*/notes.json
 data/*/knowledge.json
+!data/.gitkeep
 
 # === 拖入的原始文件副本（本地资产，不入库）===
 files/
