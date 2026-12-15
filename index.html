@@ -965,7 +965,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
     <div class="fld"><label>标题 *</label><input id="nTitle" placeholder="输入任务标题"></div>
     <div class="fld"><label>描述</label><textarea id="nDesc" placeholder="补充上下文（可选）"></textarea></div>
     <div class="row2">
-      <div class="fld"><label>优先级</label><select id="nPri"><option value="P0">高</option><option value="P1">中</option><option value="P2" selected>低</option><option value="P3">低</option></select></div>
+      <div class="fld"><label>优先级</label><select id="nPri"><option value="P0">高</option><option value="P1">中</option><option value="P2" selected>低</option><option value="P3">最低</option></select></div>
       <div class="fld"><label>截止日期</label><input type="date" id="nDue"></div>
     </div>
     <div class="fld"><label>所属项目 / 分组</label><select id="nProj"><option value="">无</option></select></div>
@@ -1270,7 +1270,7 @@ function statusPill(st){
   const key=map[st]?st:'pending';
   return '<span class="st-pill st-'+key+'">'+esc(map[key])+'</span>';
 }
-function priTextOf(p){return {P0:'高',P1:'中',P2:'低',P3:'低',high:'高',medium:'中',low:'低'}[p]||p||'—';}
+function priTextOf(p){return {P0:'高',P1:'中',P2:'低',P3:'最低',high:'高',medium:'中',low:'低'}[p]||p||'—';}
 function renderGroups(){
   const box=$('groups');box.innerHTML='';
   const state=effectiveState();
@@ -1976,7 +1976,7 @@ function bind(){
   // 优先级筛选
   $('btnFilter').onclick=()=>openMiniMenu($('btnFilter'),[
     {value:'',label:'全部优先级'},{value:'P0',label:'高'},{value:'P1',label:'中'},
-    {value:'P2',label:'低'},{value:'P3',label:'低'}
+    {value:'P2',label:'低'},{value:'P3',label:'最低'}
   ],priorityFilter,v=>{priorityFilter=v;refreshToolbar();renderGroups();toast(v?'已筛选优先级：'+priTextOf(v):'已清除优先级筛选');});
   // 排序循环切换
   const sorts=[{k:'due',label:'按截止日期'},{k:'priority',label:'按优先级'},{k:'title',label:'按标题'}];
@@ -2325,7 +2325,7 @@ button{cursor:pointer}
   <section class="toolbar">
     <input class="input search" id="search" placeholder="搜索标题 / 描述 / 标签 / 项目…">
     <select class="select" id="fStatus"><option value="">全部状态</option><option value="pending">待办</option><option value="in_progress">进行中</option><option value="blocked">阻塞</option><option value="completed">已完成</option></select>
-    <select class="select" id="fPriority"><option value="">全部优先级</option><option value="P0">高</option><option value="P1">中</option><option value="P2">低</option><option value="P3">低</option></select>
+    <select class="select" id="fPriority"><option value="">全部优先级</option><option value="P0">高</option><option value="P1">中</option><option value="P2">低</option><option value="P3">最低</option></select>
     <select class="select" id="fDate"><option value="">全部日期</option><option value="overdue">已逾期</option><option value="today">今日到期</option><option value="unset">未设日期</option></select>
     <select class="select" id="fProject"><option value="">全部项目</option></select>
     <div class="tb-sep"></div>
@@ -2361,7 +2361,7 @@ button{cursor:pointer}
     <div class="field"><label>标题 *</label><input class="input" id="tTitle" required maxlength="200" placeholder="要做什么"></div>
     <div class="field"><label>描述</label><textarea class="input" id="tDesc" placeholder="补充背景、验收标准…"></textarea></div>
     <div class="row2">
-      <div class="field"><label>优先级</label><select class="select" id="tPriority"><option value="P0">高</option><option value="P1">中</option><option value="P2" selected>低</option><option value="P3">低</option></select></div>
+      <div class="field"><label>优先级</label><select class="select" id="tPriority"><option value="P0">高</option><option value="P1">中</option><option value="P2" selected>低</option><option value="P3">最低</option></select></div>
       <div class="field"><label>状态</label><select class="select" id="tStatus"><option value="pending">待办</option><option value="in_progress">进行中</option><option value="blocked">阻塞</option><option value="completed">已完成</option></select></div>
     </div>
     <div class="row2">
@@ -2394,7 +2394,7 @@ button{cursor:pointer}
 
 /* ============ 常量 ============ */
 var STORAGE_KEY='pw_tasks_v1', SCHEMA='1.0.0', DATA_FILE='tasks.json';
-function priLabel(p){return ({P0:'高',P1:'中',P2:'低',P3:'低',high:'高',medium:'中',low:'低'})[p]||p||'—';}
+function priLabel(p){return ({P0:'高',P1:'中',P2:'低',P3:'最低',high:'高',medium:'中',low:'低'})[p]||p||'—';}
 var STATUS=[
   {key:'pending',label:'待办'},
   {key:'in_progress',label:'进行中'},
