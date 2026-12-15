@@ -1,0 +1,32 @@
+# === 依赖 ===
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+
+# === 运行时数据副本（保留空模板 JSON，忽略按项目拆出的镜像目录）===
+data/proj_*/
+data/_*__*/
+data/*/project.json
+data/*/tasks.json
+data/*/notes.json
+data/*/knowledge.json
+
+# === 备份与历史快照（含个人数据，不入库）===
+backups/
+
+# === WorkBuddy 会话/项目数据 ===
+.workbuddy/
+
+# === 本地临时 / 系统文件 ===
+*.log
+*.tmp
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# === 本地覆盖配置（如需要，可仿此文件建 .env.local）===
+.env
+.env.local

@@ -1,0 +1,71 @@
+<svg viewBox="0 0 680 446" width="100%" xmlns="http://www.w3.org/2000/svg">
+<title>任务工作台内部关系：多入口汇入统一筛选状态，驱动多视图同步</title>
+<desc>深链、KPI、筛选工具栏、统计图四类入口汇聚到统一筛选状态，再驱动看板与数据概览同步刷新，底层由本地数据与共享库支撑。</desc>
+<style>
+  :root{--bg:#f6f8fa;--fg:#1b2733;--sub:#5b6b7c;--line:#a9b8c7;--blue-bg:#e8f0fb;--blue-bd:#7ba7df;--blue-tx:#1b4a80;--teal-bg:#e6f4f0;--teal-bd:#6dbda9;--teal-tx:#155c4c;--box-bg:#eef2f6}
+  @media(prefers-color-scheme:dark){:root{--bg:#111923;--fg:#e6edf4;--sub:#9fb0c0;--line:#415363;--blue-bg:#152b45;--blue-bd:#3f6f9f;--blue-tx:#bcd8f5;--teal-bg:#12332d;--teal-bd:#2f7d6c;--teal-tx:#b6e6d9;--box-bg:#1b2733}}
+  rect.root{fill:var(--bg)}
+  text{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .th{font-size:14px;font-weight:600}.ts{font-size:11.5px;font-weight:400}
+  .arr{stroke:var(--line);stroke-width:1.5;fill:none}
+  .leader{stroke:var(--line);stroke-width:.5;fill:none;stroke-dasharray:3 3}
+  g.blue rect{fill:var(--blue-bg);stroke:var(--blue-bd);stroke-width:.5}
+  g.blue text{fill:var(--blue-tx)}
+  g.teal rect{fill:var(--teal-bg);stroke:var(--teal-bd);stroke-width:.5}
+  g.teal text{fill:var(--teal-tx)}
+  rect.neutral{fill:var(--box-bg);stroke:var(--line);stroke-width:.5}
+  text.neutral-th{fill:var(--fg)}text.neutral-ts{fill:var(--sub)}
+</style>
+<defs>
+<marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+<path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+</defs>
+<rect class="root" x="0" y="0" width="680" height="446"/>
+<g class="blue">
+<rect x="40" y="40" width="135" height="56" rx="10"/>
+<text class="th" x="107" y="59" text-anchor="middle" dominant-baseline="central">深链入口</text>
+<text class="ts" x="107" y="77" text-anchor="middle" dominant-baseline="central" opacity=".78">项目总览 · 驾驶舱</text>
+</g>
+<g class="blue">
+<rect x="195" y="40" width="135" height="56" rx="10"/>
+<text class="th" x="262" y="59" text-anchor="middle" dominant-baseline="central">KPI 卡片</text>
+<text class="ts" x="262" y="77" text-anchor="middle" dominant-baseline="central" opacity=".78">四张点击筛选</text>
+</g>
+<g class="blue">
+<rect x="350" y="40" width="135" height="56" rx="10"/>
+<text class="th" x="417" y="59" text-anchor="middle" dominant-baseline="central">筛选工具栏</text>
+<text class="ts" x="417" y="77" text-anchor="middle" dominant-baseline="central" opacity=".78">搜索 · 状态 · 项目</text>
+</g>
+<g class="blue">
+<rect x="505" y="40" width="135" height="56" rx="10"/>
+<text class="th" x="572" y="59" text-anchor="middle" dominant-baseline="central">三张统计图</text>
+<text class="ts" x="572" y="77" text-anchor="middle" dominant-baseline="central" opacity=".78">点击反向筛选</text>
+</g>
+<line class="arr" x1="107" y1="98" x2="200" y2="148" marker-end="url(#arrowhead)"/>
+<line class="arr" x1="262" y1="98" x2="262" y2="148" marker-end="url(#arrowhead)"/>
+<line class="arr" x1="417" y1="98" x2="417" y2="148" marker-end="url(#arrowhead)"/>
+<line class="arr" x1="572" y1="98" x2="480" y2="148" marker-end="url(#arrowhead)"/>
+<g class="teal">
+<rect x="190" y="150" width="300" height="56" rx="10"/>
+<text class="th" x="340" y="171" text-anchor="middle" dominant-baseline="central">统一筛选状态 filters</text>
+<text class="ts" x="340" y="189" text-anchor="middle" dominant-baseline="central" opacity=".78">单一数据源 · 所有入口汇聚于此</text>
+</g>
+<line class="arr" x1="280" y1="208" x2="210" y2="258" marker-end="url(#arrowhead)"/>
+<line class="arr" x1="400" y1="208" x2="470" y2="258" marker-end="url(#arrowhead)"/>
+<g class="teal">
+<rect x="100" y="260" width="220" height="56" rx="10"/>
+<text class="th" x="210" y="281" text-anchor="middle" dominant-baseline="central">看板</text>
+<text class="ts" x="210" y="299" text-anchor="middle" dominant-baseline="central" opacity=".78">四状态拖拽 · 侧滑 CRUD</text>
+</g>
+<g class="teal">
+<rect x="360" y="260" width="220" height="56" rx="10"/>
+<text class="th" x="470" y="281" text-anchor="middle" dominant-baseline="central">数据概览</text>
+<text class="ts" x="470" y="299" text-anchor="middle" dominant-baseline="central" opacity=".78">KPI · 图表 · chips 同步刷新</text>
+</g>
+<line class="leader" x1="210" y1="318" x2="210" y2="368"/>
+<line class="leader" x1="470" y1="318" x2="470" y2="368"/>
+<rect class="neutral" x="100" y="370" width="480" height="56" rx="10"/>
+<text class="neutral-th th" x="340" y="391" text-anchor="middle" dominant-baseline="central">数据底座</text>
+<text class="neutral-ts ts" x="340" y="409" text-anchor="middle" dominant-baseline="central">浏览器存储 · sync / search / prefs 共享库 · E 盘同步</text>
+</svg>

@@ -1,0 +1,53 @@
+<svg viewBox="0 0 680 358" width="100%" xmlns="http://www.w3.org/2000/svg">
+<title>任务与日程重新设计关系图</title>
+<desc>任务作为工作项唯一状态源，日程作为时间块唯一时刻源，日程通过 task_id 单向引用任务；两个派生视图为今日时间线和归位后的甘特图。</desc>
+<style>
+  :root{--bg:#f6f8fa;--fg:#1b2733;--sub:#5b6b7c;--line:#a9b8c7;--blue-bg:#e8f0fb;--blue-bd:#7ba7df;--blue-tx:#1b4a80;--teal-bg:#e6f4f0;--teal-bd:#6dbda9;--teal-tx:#155c4c;--neutral-bg:#eef1f4}
+  @media(prefers-color-scheme:dark){:root{--bg:#111923;--fg:#e6edf4;--sub:#9fb0c0;--line:#415363;--blue-bg:#152b45;--blue-bd:#3f6f9f;--blue-tx:#bcd8f5;--teal-bg:#12332d;--teal-bd:#2f7d6c;--teal-tx:#b6e6d9;--neutral-bg:#1b2733}}
+  rect.root{fill:var(--bg)}
+  text{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;fill:var(--fg)}
+  .th{font-size:14px;font-weight:600}.ts{font-size:12px;font-weight:400}
+  .arr{stroke:var(--line);stroke-width:1.5;fill:none}
+  g.blue rect{fill:var(--blue-bg);stroke:var(--blue-bd);stroke-width:.5}
+  g.blue text{fill:var(--blue-tx)}
+  g.teal rect{fill:var(--teal-bg);stroke:var(--teal-bd);stroke-width:.5}
+  g.teal text{fill:var(--teal-tx)}
+  rect.neutral{fill:var(--neutral-bg);stroke:var(--line);stroke-width:.5}
+  text.sub{fill:var(--sub)}
+</style>
+<defs>
+<marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+<path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+</defs>
+<rect class="root" x="0" y="0" width="680" height="358"/>
+<g class="blue">
+<rect x="40" y="36" width="250" height="104" rx="12"/>
+<text class="th" x="60" y="62" dominant-baseline="central">任务管理</text>
+<text class="ts" x="60" y="86" dominant-baseline="central">工作项 · 唯一状态源</text>
+<text class="ts" x="60" y="112" dominant-baseline="central">priority / status / due_date</text>
+</g>
+<g class="teal">
+<rect x="390" y="36" width="250" height="104" rx="12"/>
+<text class="th" x="410" y="62" dominant-baseline="central">日程管理</text>
+<text class="ts" x="410" y="86" dominant-baseline="central">时间块 · 唯一时刻源</text>
+<text class="ts" x="410" y="112" dominant-baseline="central">date / start_time / location</text>
+</g>
+<line class="arr" x1="390" y1="94" x2="292" y2="94" fill="none" marker-end="url(#arrowhead)"/>
+<text class="ts sub" x="341" y="76" text-anchor="middle" dominant-baseline="central">task_id 单向引用</text>
+<rect class="neutral" x="40" y="178" width="600" height="56" rx="10"/>
+<text class="th" x="60" y="198" dominant-baseline="central">数据各存一份 · 视图只读派生</text>
+<text class="ts sub" x="60" y="219" dominant-baseline="central">不再有 deadline 类型 · 不再双算时间分桶</text>
+<line class="arr" x1="185" y1="234" x2="185" y2="254" fill="none" marker-end="url(#arrowhead)"/>
+<line class="arr" x1="495" y1="234" x2="495" y2="254" fill="none" marker-end="url(#arrowhead)"/>
+<g class="blue">
+<rect x="40" y="260" width="290" height="76" rx="10"/>
+<text class="th" x="58" y="284" dominant-baseline="central">今日时间线</text>
+<text class="ts" x="58" y="308" dominant-baseline="central">任务截止 + 日程事件排成一条</text>
+</g>
+<g class="teal">
+<rect x="350" y="260" width="290" height="76" rx="10"/>
+<text class="th" x="368" y="284" dominant-baseline="central">甘特图归位</text>
+<text class="ts" x="368" y="308" dominant-baseline="central">读任务工期 · 日程作事件点</text>
+</g>
+</svg>

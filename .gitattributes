@@ -1,0 +1,15 @@
+# 统一换行符，避免跨平台差异
+* text=auto eol=lf
+
+# Windows 脚本强制 CRLF
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# 二进制/压缩资源不换行转换
+*.png binary
+*.jpg binary
+*.svg binary
+*.fig binary
+*.min.js binary
+*.min.css binary
