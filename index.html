@@ -72,6 +72,29 @@
     }
   };
 })();
+/* 当前用户控制器：名称存于 pw_workspace_settings_v1.profile.me，全站共享 */
+(function(){
+  var KEY='pw_workspace_settings_v1',DEF='本地用户';
+  function read(){
+    try{
+      var s=JSON.parse(localStorage.getItem(KEY)||'{}')||{};
+      var m=(s.profile&&s.profile.me)||s.me||'';
+      return String(m).trim()||DEF;
+    }catch(e){return DEF;}
+  }
+  window.UserCtl={
+    get:read,
+    apply:function(){
+      var me=read();
+      var nm=document.getElementById('meName'),av=document.querySelector('.user .avatar');
+      if(nm)nm.textContent=me;
+      if(av)av.textContent=(me||DEF).slice(0,1).toUpperCase();
+      return me;
+    }
+  };
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){UserCtl.apply();});
+  else UserCtl.apply();
+})();
 </script>
 <link rel="icon" id="siteFavicon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23d9e8fb'/%3E%3Cstop offset='1' stop-color='%23bbd8f6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='18' fill='url(%23g)'/%3E%3Ctext x='32' y='43' font-size='30' font-family='Arial,sans-serif' font-weight='bold' text-anchor='middle' fill='%232b5c93'%3EJK%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="lib/swiper-bundle.min.css">
@@ -886,7 +909,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
       <div class="workspace" id="wsSwitch" title="切换工作区"><span class="dot"></span><span id="wsName">个人工作台</span></div>
       <div class="user">
         <div class="avatar">ME</div>
-        <div><b>本地用户</b><span>个人工作台</span></div>
+        <div><b id="meName">本地用户</b><span>个人工作台</span></div>
       </div>
     </div>
   </aside>
@@ -969,6 +992,10 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
       <div class="fld"><label>截止日期</label><input type="date" id="nDue"></div>
     </div>
     <div class="fld"><label>所属项目 / 分组</label><select id="nProj"><option value="">无</option></select></div>
+    <div class="row2">
+      <div class="fld"><label>负责人</label><input id="nAssignee" placeholder="留空 = 我的名称"></div>
+      <div class="fld"><label>参与人（逗号分隔）</label><input id="nParticipants" placeholder="张三, 李四"></div>
+    </div>
     <div class="mfoot"><button id="nCancel">取消</button><button class="go" id="nSave">保存任务</button></div>
   </div>
 </div>
@@ -1226,14 +1253,24 @@ function renderStats(){
 }
 
 /* ============ 任务分组看板 ============ */
-const ME='本地用户';
+function meName(){return window.UserCtl?UserCtl.get():'本地用户';}
+function ownerOf(t){return String((t&&t.assignee)||'').trim();}
+function peopleOf(t){
+  var p=t&&t.participants;
+  if(Array.isArray(p))return p.map(function(x){return String(x||'').trim();}).filter(Boolean);
+  if(typeof p==='string')return p.split(/[,，]/).map(function(x){return x.trim();}).filter(Boolean);
+  return [];
+}
+function hasOwner(t){return !!ownerOf(t)||peopleOf(t).length>0;}
 function viewFilter(ts){
   if(viewTab==='all')return ts;
-  const hasField=ts.some(t=>t.assignee!=null||t.participants!=null);
-  // 真实数据无负责人字段时，本地录入默认视为"我负责/我参与"，避免空列表困惑
-  if(!hasField)return ts;
-  if(viewTab==='mine')return ts.filter(t=>t.assignee===ME);
-  if(viewTab==='joined')return ts.filter(t=>Array.isArray(t.participants)&&t.participants.includes(ME)||t.assignee===ME);
+  var me=meName();
+  // 无归属信息的任务按"我的"处理，避免给一条任务填负责人后其他任务从列表中消失
+  if(viewTab==='mine')return ts.filter(function(t){return !hasOwner(t)||ownerOf(t)===me;});
+  if(viewTab==='joined')return ts.filter(function(t){
+    if(!hasOwner(t))return true;
+    return ownerOf(t)===me||peopleOf(t).indexOf(me)>=0;
+  });
   return ts;
 }
 function statFilterTasks(ts){
@@ -1608,7 +1645,8 @@ function renderDetail(){
         '<span class="pri '+esc(t.priority||'')+'">'+esc(priText)+'</span></div>'+
       '<p class="desc">'+esc(t.description||'暂无描述')+'</p>'+
       '<div class="kv">'+
-        '<span class="k">负责人</span><span class="v">'+esc(t.assignee||ME)+'</span>'+
+        '<span class="k">负责人</span><span class="v">'+esc(t.assignee||meName())+'</span>'+
+        '<span class="k">参与人</span><span class="v">'+esc((Array.isArray(t.participants)?t.participants:(typeof t.participants==='string'?t.participants.split(/[,，]/):[])).join('、')||'—')+'</span>'+
         '<span class="k">截止</span><span class="v">'+esc(t.due_date||'未设置')+'</span>'+
         '<span class="k">所属项目</span><span class="v">'+esc(window.PwSync?PwSync.projectLabel(t.project):(t.project||'未分组'))+'</span>'+
       '</div>'+
@@ -1999,16 +2037,21 @@ function bind(){
 function saveNewTask(){
   const title=$('nTitle').value.trim();
   if(!title){toast('请输入任务标题','warn');return;}
+  const me=window.UserCtl?UserCtl.get():'本地用户';
   const rec={
     id:'task_'+Date.now().toString(36),title,description:$('nDesc').value,
     priority:$('nPri').value,status:'pending',due_date:$('nDue').value||null,
-    project:$('nProj').value.trim(),tags:[],created_at:new Date().toISOString()
+    project:$('nProj').value.trim(),tags:[],
+    assignee:$('nAssignee').value.trim()||me,
+    participants:$('nParticipants').value.split(/[,，]/).map(function(s){return s.trim();}).filter(Boolean),
+    created_at:new Date().toISOString()
   };
   const o=readKey(KEYS.tasks);o.push(rec);
   localStorage.setItem(KEYS.tasks,JSON.stringify({schema_version:'1.0.0',updated_at:new Date().toISOString(),records:o}));
   data=localData();selectedId=rec.id;
   $('newModal').classList.remove('open');
   $('nTitle').value='';$('nDesc').value='';$('nDue').value='';$('nProj').value='';
+  $('nAssignee').value='';$('nParticipants').value='';
   renderAll();
   if(window.PwSync&&PwSync.refreshProjectMirror)PwSync.refreshProjectMirror().catch(function(){});
   toast('任务已保存；授权数据目录后会自动同步到项目目录');
@@ -2019,6 +2062,11 @@ function saveNewTask(){
 document.addEventListener('pw:tasks-changed',()=>{
   data=localData();
   if(selectedId&&!data.tasks.some(x=>x.id===selectedId))selectedId=null;
+  renderAll();
+});
+/* 设置中心修改「我的名称」后，立即刷新侧栏与看板筛选 */
+document.addEventListener('pw:me-changed',()=>{
+  if(window.UserCtl)UserCtl.apply();
   renderAll();
 });
 renderNav();
@@ -2369,6 +2417,10 @@ button{cursor:pointer}
       <div class="field"><label>截止日期</label><input class="input" type="date" id="tDue"><div class="hint">留空 = 未设置</div></div>
     </div>
     <div class="field"><label>所属项目</label><select class="select" id="tProject"><option value="">无</option></select></div>
+    <div class="row2">
+      <div class="field"><label>负责人</label><input class="input" id="tAssignee" placeholder="留空 = 保留原值"><div class="hint">新建时留空自动填入「我的名称」</div></div>
+      <div class="field"><label>参与人（逗号分隔）</label><input class="input" id="tParticipants" placeholder="张三, 李四"><div class="hint">「我参与的」按此列表匹配</div></div>
+    </div>
     <div class="field"><label>标签（逗号分隔）</label><input class="input" id="tTags" placeholder="缺陷修复, 核心网"></div>
     <div class="drawer-foot">
       <button type="button" class="btn" id="drawerCancel">取消</button>
@@ -2767,7 +2819,10 @@ function openEditor(id){
   $('tTitle').value=r?r.title:'';$('tDesc').value=r?(r.description||''):'';
   $('tPriority').value=r?(r.priority||'P2'):'P2';$('tStatus').value=r?(r.status||'pending'):'pending';
   $('tStart').value=r?(r.start_date||''):'';$('tDue').value=r?(r.due_date||''):'';
-  $('tProject').value=r&&window.PwSync?PwSync.canonicalProject(r.project):(r?(r.project||''):'');$('tTags').value=r?(r.tags||[]).join(', '):'';
+  $('tProject').value=r&&window.PwSync?PwSync.canonicalProject(r.project):(r?(r.project||''):'');
+  $('tTags').value=r?(r.tags||[]).join(', '):'';
+  $('tAssignee').value=r?(r.assignee||''):'';
+  $('tParticipants').value=r?(Array.isArray(r.participants)?r.participants.join(', '):(typeof r.participants==='string'?r.participants:'')):'';
   $('mask').classList.add('open');$('drawer').classList.add('open');
   setTimeout(function(){$('tTitle').focus();},220);
 }
@@ -2776,16 +2831,22 @@ function submitForm(e){
   e.preventDefault();
   var title=$('tTitle').value.trim();if(!title)return;
   var id=$('tId').value,old=id?findRec(id):null,now=nowISO(),status=$('tStatus').value;
-  var r={
+  var me=window.UserCtl?UserCtl.get():'本地用户';
+  var assignee=$('tAssignee').value.trim();
+  var people=$('tParticipants').value.split(/[,，]/).map(function(s){return s.trim();}).filter(Boolean);
+  // 在旧记录基础上覆盖：保留 JSON 导入带来的自定义字段，编辑不再抹掉 assignee/participants
+  var r=Object.assign({},old||{},{
     id:old?old.id:genId(),title:title,description:$('tDesc').value.trim(),
     priority:$('tPriority').value,status:status,
     start_date:$('tStart').value||null,due_date:$('tDue').value||null,
     project:$('tProject').value.trim(),
     tags:$('tTags').value.split(/[,，]/).map(function(s){return s.trim();}).filter(Boolean),
+    assignee:assignee||(old?(old.assignee||''):me),
+    participants:people,
     created_at:old?old.created_at:now,updated_at:now,
     completed_at:status==='completed'?((old&&old.completed_at)||now):null,
     order:old?(old.order||Date.now()):Date.now()
-  };
+  });
   if(!validDate(r.start_date)||!validDate(r.due_date)){toast('日期格式不正确','err');return;}
   if(old){var i=records.findIndex(function(x){return x.id===old.id;});records[i]=r;}
   else records.push(r);
@@ -2800,10 +2861,10 @@ function download(name,text,type){
 }
 function exportJSON(){download('tasks_'+todayStr()+'.json',JSON.stringify({schema_version:SCHEMA,updated_at:nowISO(),records:records},null,2));}
 function exportCSV(){
-  var head=['id','title','description','priority','status','due_date','project','tags'];
+  var head=['id','title','description','priority','status','due_date','project','tags','assignee','participants'];
   function cell(v){return '"'+String(v==null?'':v).replace(/"/g,'""')+'"';}
   var lines=[head.join(',')].concat(records.map(function(r){
-    return [r.id,r.title,r.description,r.priority,r.status,r.due_date,r.project,(r.tags||[]).join('|')].map(cell).join(',');
+    return [r.id,r.title,r.description,r.priority,r.status,r.due_date,r.project,(r.tags||[]).join('|'),r.assignee||'',Array.isArray(r.participants)?r.participants.join('|'):(r.participants||'')].map(cell).join(',');
   }));
   download('tasks_'+todayStr()+'.csv','\ufeff'+lines.join('\n'),'text/csv;charset=utf-8');
 }
@@ -5289,6 +5350,10 @@ window.WorkspaceKnowledge={
             <div class="set-note"><b>存储说明：</b>品牌配置保存在 <code>pw_workspace_settings_v1</code>，与主题、密度共用「恢复默认偏好」。</div>
           </div>
           <div class="set-row-2">
+            <div class="field"><label for="cfgMeName">我的名称</label><input class="input" id="cfgMeName" maxlength="30" placeholder="本地用户" spellcheck="false"><small class="brand-hint">任务看板「我负责的 / 我参与的」按此名称匹配；留空恢复默认</small></div>
+            <div class="field"><label>当前身份预览</label><div class="set-note" style="margin-top:0">任务「负责人」留空时自动填入 <b id="mePreview">本地用户</b></div></div>
+          </div>
+          <div class="set-row-2">
             <div class="field"><label for="cfgTheme">主题模式</label><select class="select" id="cfgTheme"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div>
             <div class="field"><label for="cfgDensity">界面密度</label><select class="select" id="cfgDensity"><option value="compact">紧凑</option><option value="comfortable" selected>标准</option><option value="spacious">宽松</option></select></div>
           </div>
@@ -5673,6 +5738,7 @@ window.WorkspaceKnowledge={
   var PKEY='pw_workspace_settings_v1';
   var DEFAULT={
     brand:{logo:'JK',name:'Jiang PML',sub:'WORKSPACE'},
+    profile:{me:'本地用户'},
     general:{theme:'auto',density:'comfortable',startup:'native',locale:'zh-CN',reduceMotion:false},
     distill:{type:'概念',confidence:'草稿',summaryMax:800,maxFiles:5,concurrency:2,mode:'append',tone:'engineering',dedupe:true,keepSource:true},
     sync:{auto:false,interval:30,conflict:'ask',backups:3,onStart:true,dataPath:'data'},
@@ -5703,6 +5769,8 @@ window.WorkspaceKnowledge={
     document.documentElement.setAttribute('data-density',p.general.density||'comfortable');
     document.documentElement.setAttribute('data-reduce-motion',p.general.reduceMotion?'1':'0');
     if(window.BrandCtl)BrandCtl.apply();
+    if(window.UserCtl)UserCtl.apply();
+    try{document.dispatchEvent(new CustomEvent('pw:me-changed'));}catch(e){}
   }
   function val(id){return $(id)?$(id).value:'';}
   function num(id,def){var v=Number(val(id));return isFinite(v)?v:def;}
@@ -5718,6 +5786,7 @@ window.WorkspaceKnowledge={
     lg.textContent=logo.slice(0,4);
     lg.style.fontSize=logo.length>2?(logo.length>3?'10px':'12px'):'14px';
     nm.textContent=name;sb.textContent=sub;
+    var mp=$('mePreview');if(mp)mp.textContent=val('cfgMeName').trim()||DEFAULT.profile.me;
   }
   function toast(msg,err){
     var box=$('set-toasts');if(!box)return;
@@ -5736,6 +5805,7 @@ window.WorkspaceKnowledge={
     var p=load();
     if(window.ThemeCtl)p.general.theme=ThemeCtl.get();
     setVal('cfgBrandLogo',p.brand.logo);setVal('cfgBrandName',p.brand.name);setVal('cfgBrandSub',p.brand.sub);
+    setVal('cfgMeName',(p.profile&&p.profile.me)||DEFAULT.profile.me);
     setVal('cfgTheme',p.general.theme);setVal('cfgDensity',p.general.density);
     setVal('cfgStartup',p.general.startup);setVal('cfgLocale',p.general.locale);
     setChk('cfgReduceMotion',p.general.reduceMotion);
@@ -5761,6 +5831,7 @@ window.WorkspaceKnowledge={
   function collect(){
     var p=load();
     p.brand={logo:val('cfgBrandLogo').trim()||DEFAULT.brand.logo,name:val('cfgBrandName').trim()||DEFAULT.brand.name,sub:val('cfgBrandSub').trim()};
+    p.profile={me:val('cfgMeName').trim()||DEFAULT.profile.me};
     p.general={theme:val('cfgTheme'),density:val('cfgDensity'),startup:val('cfgStartup'),locale:val('cfgLocale'),reduceMotion:chk('cfgReduceMotion')};
     p.distill={type:val('cfgDistillType'),confidence:val('cfgDistillConfidence'),summaryMax:num('cfgSummaryMax',800),maxFiles:num('cfgDistillMaxFiles',5),concurrency:num('cfgDistillConcurrency',2),mode:val('cfgDistillMode'),tone:val('cfgDistillTone'),dedupe:chk('cfgDedupe'),keepSource:chk('cfgKeepSource')};
     p.sync={auto:chk('cfgSyncAuto'),interval:num('cfgSyncInterval',30),conflict:val('cfgSyncConflict'),backups:num('cfgSyncBackups',3),onStart:val('cfgSyncOnStart')==='1',dataPath:val('cfgDataPath').trim()||DEFAULT.sync.dataPath};
@@ -5793,7 +5864,7 @@ window.WorkspaceKnowledge={
     if(key==='about')updateAbout(load());
   });
 
-  ['cfgBrandLogo','cfgBrandName','cfgBrandSub'].forEach(function(id){if($(id))$(id).addEventListener('input',syncBrandPreview);});
+  ['cfgBrandLogo','cfgBrandName','cfgBrandSub','cfgMeName'].forEach(function(id){if($(id))$(id).addEventListener('input',syncBrandPreview);});
   $('cfgTheme').onchange=function(){if(window.ThemeCtl)ThemeCtl.set(this.value);};
   $('setResetPath').onclick=function(){
     setVal('cfgDataPath',DEFAULT.sync.dataPath);
