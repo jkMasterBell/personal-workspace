@@ -7,6 +7,7 @@
 <script src="lib/search-core.js"></script>
 <script src="lib/sync.js"></script>
 <script src="lib/module-prefs.js"></script>
+<script src="lib/reports.js"></script>
 <script>
 /* 主题控制器：auto 跟随系统 / light / dark，全站共享 pw_theme */
 (function(){
@@ -992,7 +993,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
       // 清空世代：设一个统一 epoch，早于它的所有记录在任何浏览器/标签页都被视为已删除，杜绝增量合并复活。
       var WIPE_EPOCH='2026-12-15T06:45:00Z';
       try{localStorage.setItem('pw_wipe_epoch',WIPE_EPOCH);}catch(e){}
-      ['pw_projects_v1','pw_tasks_v1','pw_notes_v1','pw_kb_v1','pw_project_mirror_v1'].forEach(function(k){localStorage.removeItem(k);});
+      ['pw_projects_v1','pw_tasks_v1','pw_notes_v1','pw_kb_v1','pw_reports_v1','pw_project_mirror_v1'].forEach(function(k){localStorage.removeItem(k);});
       u.searchParams.delete('test_reset');u.searchParams.delete('wipe_reset');
       u.searchParams.set('view','home');
       location.replace(u.pathname+u.search+u.hash);
@@ -1681,7 +1682,9 @@ function renderProjectDetail(proj){
         '<span class="arrow">›</span>'+
       '</div>').join('')+'</div>'
       :'<div class="proj-empty">该项目暂无关联任务<br>可在「任务表」把所属项目设为「'+esc(key)+'」</div>')+
+    '<div id="projReports"></div>'+
     '<div class="detail-foot"><button id="pBack">← 返回任务详情</button><button class="primary" id="pGo">打开项目模块</button></div>';
+  if(window.PwReports)PwReports.mount($('projReports'),proj.id||key);
   box.querySelectorAll('.proj-task').forEach(el=>{
     el.onclick=()=>{selectedId=el.dataset.id;renderGroups();renderDetail();openDetail();};
   });
@@ -2075,6 +2078,7 @@ window.addEventListener('pw:tasks-changed',()=>{
 renderNav();
 refreshThemeBtn();
 if(window.BrandCtl)BrandCtl.apply();
+if(window.PwReports)PwReports.init();
 updateNotifBadge();
 bootstrapState();
 bind();
@@ -4448,9 +4452,11 @@ function renderDetail(){
     (url?'<dt>仓库</dt><dd><a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">🔗 打开</a></dd>':'')+
     '</dl></div>'+
     '<div class="pv-dsec"><h5>里程碑轨迹</h5>'+ms+'</div>'+
+    '<div id="pvReports"></div>'+
     '<div class="pv-dacts"><button class="pv-btn primary" data-act="edit">编辑项目</button>'+
     (tc?'<button class="pv-btn" data-act="tasks">查看 '+tc+' 个任务 →</button>':'')+
     '<button class="pv-btn" data-act="del">删除</button></div>';
+  if(window.PwReports)PwReports.mount(document.getElementById('pvReports'),r.id);
   box.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{
     const a=b.dataset.act;
     if(a==='openpath'){if(typeof openLocalFolder==='function')openLocalFolder(r.local_path);return;}
