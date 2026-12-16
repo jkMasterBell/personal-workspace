@@ -2058,7 +2058,6 @@ function saveNewTask(){
   $('nTitle').value='';$('nDesc').value='';$('nStart').value='';$('nDue').value='';$('nProj').value='';$('nEditId').value='';
   renderAll();
   window.dispatchEvent(new CustomEvent('pw:tasks-changed'));
-  if(window.PwSync&&PwSync.refreshProjectMirror)PwSync.refreshProjectMirror().catch(function(){});
   toast(editId?'修改已保存':'任务已保存；授权数据目录后会自动同步到项目目录');
 }
 
@@ -2068,6 +2067,10 @@ document.addEventListener('pw:tasks-changed',()=>{
   data=localData();
   if(selectedId&&!data.tasks.some(x=>x.id===selectedId))selectedId=null;
   renderAll();
+});
+/* 任务任意变更（归属/新增/编辑/删除）后自动重建项目目录镜像，保证磁盘副本与数据对齐 */
+window.addEventListener('pw:tasks-changed',()=>{
+  if(window.PwSync&&PwSync.refreshProjectMirror)PwSync.refreshProjectMirror().catch(function(){});
 });
 renderNav();
 refreshThemeBtn();
@@ -3015,12 +3018,24 @@ window.addEventListener('pw:project-registry-changed',function(){rebuildIndex();
         <button class="view-tab on" data-view="grid" title="网格视图">▦ 网格</button>
         <button class="view-tab" data-view="list" title="列表视图">☰ 列表</button>
         <button class="view-tab" data-view="mindmap" title="思维导图">◇ 思维导图</button>
+        <button class="view-tab" data-view="filetree" title="按文件目录浏览与管理 files/">📁 文件树</button>
       </div>
       <div class="active-filters" id="activeFilters"></div>
       <div class="note-stage-hint" id="noteStageHint"></div>
     </div>
     <div class="grid" id="grid"></div>
     <div class="note-mindmap" id="mindmap" style="display:none"></div>
+    <div class="filetree-wrap" id="filetree" style="display:none">
+      <div class="ft-bar">
+        <span class="ft-crumb" id="ftCrumb">files/</span>
+        <span class="ft-spacer"></span>
+        <button class="btn btn-sm" id="ftNewFolder" title="在当前目录新建文件夹">＋ 新建文件夹</button>
+        <button class="btn btn-sm" id="ftRefresh" title="刷新目录">↻ 刷新</button>
+      </div>
+      <div class="ft-head"><span>名称</span><span>大小</span><span>修改时间</span><span>操作</span></div>
+      <div class="ft-list" id="ftList"></div>
+      <div class="ft-tip" id="ftTip">文件副本存于工作台 files/ 目录；删除会移入 .trash 回收站，可恢复。点击文件用系统程序打开。</div>
+    </div>
     <div class="empty" id="empty" style="display:none">
       <div class="big">✎</div>
       <div id="emptyText">暂无笔记</div>
@@ -3079,18 +3094,20 @@ const DATA_FILE='data/notes.json';
 const CAT_CLASS={'技术笔记':'cat-tech','会议纪要':'cat-mtg','参考资料':'cat-ref','代码片段':'cat-tech'};
 const VIEW_KEY='pw_note_view';
 const root=document.getElementById('em-note');const $=id=>root.querySelector('#'+id);
-function loadNoteView(){try{const v=localStorage.getItem(VIEW_KEY);return ['grid','list','mindmap'].indexOf(v)>=0?v:'grid';}catch(e){return 'grid';}}
+function loadNoteView(){try{const v=localStorage.getItem(VIEW_KEY);return ['grid','list','mindmap','filetree'].indexOf(v)>=0?v:'grid';}catch(e){return 'grid';}}
 function saveNoteView(v){try{localStorage.setItem(VIEW_KEY,v);}catch(e){}}
 let noteView=loadNoteView();
 function applyNoteView(){
-  const v=noteView,g=$('grid'),m=$('mindmap'),e=$('empty');
-  if(g)g.classList.toggle('list-mode',v==='list');
-  if(m)m.style.display=(v==='mindmap')?'block':'none';
-  if(g)g.style.display=(v==='mindmap')?'none':'';
+  const v=noteView,g=$('grid'),m=$('mindmap'),ft=$('filetree'),e=$('empty');
+  const isFT=(v==='filetree'),isMM=(v==='mindmap');
+  if(g){g.classList.toggle('list-mode',v==='list');g.style.display=(isMM||isFT)?'none':'';}
+  if(m)m.style.display=isMM?'block':'none';
+  if(ft)ft.style.display=isFT?'block':'none';
+  if(e&&isFT)e.style.display='none';
   const tabs=$('noteViewTabs');
   if(tabs)[...tabs.querySelectorAll('.view-tab')].forEach(b=>b.classList.toggle('on',b.dataset.view===v));
   const hint=$('noteStageHint');
-  if(hint)hint.textContent=(v==='mindmap')?'放射视图 · 点击项目折叠，点击笔记编辑':(records.length+' 条笔记');
+  if(hint)hint.textContent=isFT?'files/ 目录 · 新建/改名/移动/删除/打开':(isMM?'放射视图 · 点击项目折叠，点击笔记编辑':(records.length+' 条笔记'));
 }
 
 /* 一次性清理：移除旧版 DOC- 磁盘扫描索引（用户已清空），保留手工新建记录；只执行一次 */
@@ -3147,6 +3164,28 @@ async function openLocalFile(fp){
   if(o.ok){toast('已用系统程序打开');return true;}
   if(o.error==='file not found'){
     toast('打开失败：工作台目录下找不到 '+fp+'（拖入文件请确认已复制到 files/，或手动补完整路径）','err',{label:'复制路径',fn:()=>{
+      navigator.clipboard&&navigator.clipboard.writeText(fp).then(()=>toast('路径已复制')).catch(()=>toast('复制失败','err'));
+    }});
+    return false;
+  }
+  toast('打开失败：'+(o.error||('HTTP '+resp.status)),'err');return false;
+}
+/* 通过本地 8081 服务用文件管理器打开本机文件夹（项目"本地路径"，可位于工作台根目录之外） */
+async function openLocalFolder(fp){
+  const endp='http://127.0.0.1:8081/open-folder';
+  let resp;
+  try{
+    resp=await fetch(endp,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:fp})});
+  }catch(e){
+    toast('打开服务未启动（需重启工作台），已复制路径','err',{label:'复制路径',fn:()=>{
+      navigator.clipboard&&navigator.clipboard.writeText(fp).then(()=>toast('路径已复制')).catch(()=>toast('复制失败','err'));
+    }});
+    return false;
+  }
+  const o=await resp.json().catch(()=>({}));
+  if(o.ok){toast('已打开文件夹');return true;}
+  if(o.error==='folder not found'){
+    toast('打开失败：找不到文件夹 '+fp+'（路径可能已变更，可到项目编辑里更新）','err',{label:'复制路径',fn:()=>{
       navigator.clipboard&&navigator.clipboard.writeText(fp).then(()=>toast('路径已复制')).catch(()=>toast('复制失败','err'));
     }});
     return false;
@@ -3315,6 +3354,130 @@ function makeCard(r){
   card.appendChild(foot);
   return card;
 }
+/* ===== 文件树：浏览并管理 files/ 目录（走 8081 /fm/* 接口） ===== */
+let ftPath='';
+let ftCache={};
+async function ftCall(route,body){
+  try{
+    const resp=await fetch('http://127.0.0.1:8081'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+    return await resp.json().catch(()=>({}));
+  }catch(e){return {ok:false,error:'桥接服务未启动，请运行工作台启动脚本 start-workspace.ps1 后点「重试」'};}
+}
+function ftFormatSize(n){
+  if(n==null)return '—';
+  if(n<1024)return n+' B';
+  if(n<1024*1024)return (n/1024).toFixed(1)+' KB';
+  return (n/1024/1024).toFixed(2)+' MB';
+}
+function ftFormatTime(iso){
+  if(!iso)return '—';
+  const d=new Date(iso);
+  if(isNaN(d))return '—';
+  const p=x=>String(x).padStart(2,'0');
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
+}
+function ftJoin(dir,name){return (dir?dir.replace(/\/$/,'')+'/':'')+name;}
+function ftLinkedNote(name){
+  return records.find(r=>{
+    const sf=String(r.source_file||'').replace(/\\/g,'/');
+    return sf===('files/'+(ftPath?ftPath+'/':'')+name)||sf.split('/').pop()===name;
+  });
+}
+async function renderFileTree(){
+  const listEl=$('ftList'),crumb=$('ftCrumb');
+  if(!listEl)return;
+  const o=await ftCall('/fm/list',{path:ftPath});
+  if(!o.ok){
+    const box=document.createElement('div');box.className='ft-empty';
+    box.appendChild(esc('读取失败：'+(o.error||'未知错误')));
+    const btn=document.createElement('button');btn.className='ft-retry';btn.textContent='↻ 重试';
+    btn.onclick=()=>renderFileTree();box.appendChild(btn);
+    listEl.innerHTML='';listEl.appendChild(box);
+    return;
+  }
+  ftCache[ftPath||'']=o.entries||[];
+  if(crumb)crumb.textContent='files/'+(ftPath?ftPath+'/':'');
+  listEl.innerHTML='';
+  const entries=o.entries||[];
+  if(!entries.length){listEl.innerHTML='<div class="ft-empty">此目录为空</div>';return;}
+  // 上层返回按钮
+  if(ftPath){
+    const up=document.createElement('div');up.className='ft-row';
+    up.innerHTML='<div class="ft-name"><span class="ft-ic">↩</span><span class="ft-label">… 返回上层</span></div><span></span><span></span><span></span>';
+    up.querySelector('.ft-name').onclick=()=>{ftPath=ftPath.replace(/\/$/,'').split('/').slice(0,-1).join('/');renderFileTree();};
+    listEl.appendChild(up);
+  }
+  entries.forEach(entry=>{
+    const full=ftJoin(ftPath,entry.name);
+    const row=document.createElement('div');row.className='ft-row';
+    const isDir=entry.type==='dir';
+    const linked=isDir?null:ftLinkedNote(entry.name);
+    const name=document.createElement('div');name.className='ft-name';
+    name.innerHTML='<span class="ft-ic">'+(isDir?'📁':(linked?'📄✎':'📄'))+'</span><span class="ft-label"></span>';
+    name.querySelector('.ft-label').textContent=entry.name;
+    name.title=isDir?'双击进入目录':('点击打开'+(linked?' · 已关联笔记「'+linked.title+'」':''));
+    name.onclick=()=>{
+      if(isDir){ftPath=full;renderFileTree();}
+      else openLocalFile('files/'+full);
+    };
+    row.appendChild(name);
+    const size=document.createElement('span');size.className='ft-size';size.textContent=isDir?'—':ftFormatSize(entry.size);row.appendChild(size);
+    const time=document.createElement('span');time.className='ft-time';time.textContent=ftFormatTime(entry.mtime);row.appendChild(time);
+    const acts=document.createElement('div');acts.className='ft-acts';
+    const mkBtn=(label,fn,danger)=>{const b=document.createElement('button');b.textContent=label;if(danger)b.className='danger';b.onclick=(e)=>{e.stopPropagation();fn();};return b;};
+    if(isDir){
+      acts.appendChild(mkBtn('进入',()=>{ftPath=full;renderFileTree();}));
+    }else{
+      acts.appendChild(mkBtn('打开',()=>openLocalFile('files/'+full)));
+      if(linked)acts.appendChild(mkBtn('看笔记',()=>{if(typeof showEmbed==='function')showEmbed('note');setTimeout(()=>openModal(linked.id),120);}));
+    }
+    acts.appendChild(mkBtn('改名',()=>fmRename(entry.name,isDir)));
+    acts.appendChild(mkBtn('移动',()=>fmMove(entry.name,isDir)));
+    acts.appendChild(mkBtn('删除',()=>fmDelete(entry.name,isDir),true));
+    row.appendChild(acts);
+    listEl.appendChild(row);
+  });
+}
+async function fmRename(oldName,isDir){
+  const nn=prompt('新名称（'+(isDir?'文件夹':'文件')+'）：',oldName);
+  if(!nn||!nn.trim()||nn.trim()===oldName)return;
+  const o=await ftCall('/fm/rename',{path:ftPath,from:oldName,name:nn.trim()});
+  if(o.ok){toast('已改名为 '+nn.trim());renderFileTree();syncNoteSource(ftJoin(ftPath,oldName),ftJoin(ftPath,nn.trim()),isDir);}
+  else toast('改名失败：'+(o.error||'未知错误'),'err');
+}
+async function fmMove(name,isDir){
+  const dest=prompt('移动到目录（相对 files/，留空=根目录）：\n例如：项目A/资料',ftPath);
+  if(dest===null)return;
+  const d=dest.trim();
+  const o=await ftCall('/fm/move',{path:ftJoin(ftPath,name),to:d});
+  if(o.ok){toast('已移动到 '+(d||'根目录'));renderFileTree();syncNoteSource(ftJoin(ftPath,name),o.path,isDir);}
+  else toast('移动失败：'+(o.error||'未知错误'),'err');
+}
+async function fmDelete(name,isDir){
+  if(!confirm('确定删除「'+name+'」'+(isDir?'（含其中所有文件）':'')+'？\n将移入 files/.trash 回收站，可手动恢复。'))return;
+  const o=await ftCall('/fm/delete',{path:ftJoin(ftPath,name)});
+  if(o.ok){toast('已移入回收站');renderFileTree();}
+  else toast('删除失败：'+(o.error||'未知错误'),'err');
+}
+async function fmNewFolder(){
+  const name=prompt('新文件夹名称：','新建文件夹');
+  if(!name||!name.trim())return;
+  const o=await ftCall('/fm/mkdir',{path:ftPath,name:name.trim()});
+  if(o.ok){toast('已新建文件夹');renderFileTree();}
+  else toast('新建失败：'+(o.error||'未知错误'),'err');
+}
+// 文件改名/移动后，同步更新关联笔记的 source_file，避免笔记指向失效
+function syncNoteSource(oldRel,newRel,isDir){
+  if(isDir){
+    const prefixOld='files/'+oldRel+'/',prefixNew='files/'+newRel+'/';
+    records.forEach(r=>{if(String(r.source_file||'').indexOf(prefixOld)===0)r.source_file=prefixNew+String(r.source_file).slice(prefixOld.length);});
+  }else{
+    const oldFull='files/'+oldRel,newFull='files/'+newRel;
+    records.forEach(r=>{if(String(r.source_file||'')===oldFull)r.source_file=newFull;});
+  }
+  persist();
+}
+
 function render(){
   renderFilters();
   const grid=$('grid');grid.innerHTML='';
@@ -3322,6 +3485,7 @@ function render(){
   if(!res.length){$('empty').style.display='block';$('emptyText').textContent=records.length===0?'暂无笔记，点击「新建笔记」开始录入':'没有匹配的笔记，试试调整筛选条件';}
   else{$('empty').style.display='none';res.forEach(r=>grid.appendChild(makeCard(r)));if(filters.q.trim())PwSearch.highlight(grid,lastTerms);}
   if(noteView==='mindmap')renderMindmap(res);
+  if(noteView==='filetree')renderFileTree();
   applyNoteView();
 }
 /* 思维导图：放射状布局（数据层产树 → 渲染层画 SVG；AI 生成同结构即可替换数据层） */
@@ -3617,9 +3781,11 @@ function bind(){
   if(viewTabs)viewTabs.addEventListener('click',e=>{
     const b=e.target.closest('.view-tab');if(!b)return;
     const v=b.dataset.view;
-    noteView=['grid','list','mindmap'].indexOf(v)>=0?v:'grid';
+    noteView=['grid','list','mindmap','filetree'].indexOf(v)>=0?v:'grid';
     saveNoteView(noteView);render();
   });
+  if($('ftNewFolder'))$('ftNewFolder').onclick=fmNewFolder;
+  if($('ftRefresh'))$('ftRefresh').onclick=renderFileTree;
   $('btnCancel').onclick=closeModal;
   $('noteForm').addEventListener('submit',submit);
   $('noteModal').addEventListener('click',e=>{if(e.target===$('noteModal'))closeModal();});
@@ -3813,6 +3979,9 @@ window.WorkspaceNotes={
 .pv-kv{display:grid;grid-template-columns:80px 1fr;gap:7px 10px;font-size:13px}
 .pv-kv dt{color:var(--txt-3)}
 .pv-kv dd{margin:0;color:var(--txt-2);word-break:break-all}
+.pv-pathlink{color:var(--accent);cursor:pointer;border-bottom:1px dashed var(--accent);text-decoration:none}
+.pv-pathlink:hover{opacity:.75}
+.pv-pathlink::after{content:' ↗';font-size:11px}
 .pv-msline{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--txt-2);padding:6px 0}
 .pv-msline i{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--line-hi);flex-shrink:0}
 .pv-msline.done i{background:var(--accent);border-color:var(--accent)}
@@ -4272,7 +4441,7 @@ function renderDetail(){
     '<dt>周期</dt><dd>'+(r.start_date||'?')+' → '+(r.end_date||'未定')+'</dd>'+
     '<dt>关联任务</dt><dd>'+tc+' 个</dd>'+
     (r.tags&&r.tags.length?'<dt>标签</dt><dd>'+r.tags.map(t=>'#'+esc(t)).join(' ')+'</dd>':'')+
-    (r.local_path?'<dt>本地路径</dt><dd>'+esc(r.local_path)+'</dd>':'')+
+    (r.local_path?'<dt>本地路径</dt><dd><span class="pv-pathlink" data-act="openpath" title="点击用文件管理器打开文件夹">'+esc(r.local_path)+'</span></dd>':'')+
     '<dt>项目目录</dt><dd><code>'+esc('data/'+(window.PwSync?PwSync.projectDir(r.id):'')+'/')+'</code></dd>'+
     (url?'<dt>仓库</dt><dd><a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">🔗 打开</a></dd>':'')+
     '</dl></div>'+
@@ -4282,6 +4451,7 @@ function renderDetail(){
     '<button class="pv-btn" data-act="del">删除</button></div>';
   box.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{
     const a=b.dataset.act;
+    if(a==='openpath'){if(typeof openLocalFolder==='function')openLocalFolder(r.local_path);return;}
     if(a==='edit')openModal(r.id);
     else if(a==='tasks'){
       /* 查看任务：切到首页内嵌任务视图，并自动按当前项目筛选（不离开工作台） */
@@ -6148,6 +6318,33 @@ window.WorkspaceKnowledge={
 .embed-host .note-stage-head .chip .x{cursor:pointer;font-weight:600;opacity:.7}
 .embed-host .note-stage-head .chip .x:hover{opacity:1}
 .embed-host .note-stage .empty{padding:40px 14px}
+/* 文件树视图 */
+.filetree-wrap{min-width:0;max-width:100%;overflow-x:hidden}
+.ft-bar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ft-crumb{font-size:12px;color:var(--accent);font-family:var(--mono,monospace);word-break:break-all}
+.ft-spacer{flex:1}
+.ft-bar .btn{padding:4px 10px;font-size:11px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--txt-2);cursor:pointer;white-space:nowrap}
+.ft-bar .btn:hover{border-color:var(--accent);color:var(--accent)}
+.ft-head,.ft-row{display:grid;grid-template-columns:minmax(0,1fr) 76px 132px minmax(0,auto);gap:8px;align-items:center;padding:8px 14px}
+.ft-head{font-size:11px;color:var(--txt-3);border-bottom:1px solid var(--line);background:rgba(var(--ovr),.02)}
+.ft-list{min-height:120px;max-height:560px;overflow-y:auto;overflow-x:hidden}
+.ft-row{font-size:12px;color:var(--txt-2);border-bottom:1px solid var(--line);transition:background .12s}
+.ft-row:hover{background:rgba(var(--ovr),.04)}
+.ft-name{display:flex;align-items:center;gap:8px;min-width:0;cursor:pointer}
+.ft-name .ft-ic{flex-shrink:0;width:16px;text-align:center}
+.ft-name .ft-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ft-name:hover .ft-label{color:var(--accent)}
+.ft-size,.ft-time{font-size:11px;color:var(--txt-3)}
+.ft-acts{display:flex;gap:4px;opacity:.35;transition:opacity .12s;flex-wrap:wrap;justify-content:flex-end;min-width:0}
+.ft-row:hover .ft-acts{opacity:1}
+.ft-acts button{border:1px solid var(--line);background:var(--panel);color:var(--txt-2);font-size:11px;padding:2px 7px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.ft-acts button:hover{border-color:var(--accent);color:var(--accent)}
+.ft-acts button.danger:hover{border-color:var(--red);color:var(--red)}
+.ft-empty{padding:40px 14px;text-align:center;color:var(--txt-3);font-size:12px}
+.ft-retry{margin-top:12px;padding:5px 14px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--txt-2);font-size:12px;cursor:pointer}
+.ft-retry:hover{color:var(--accent);border-color:var(--accent)}
+.ft-tip{padding:8px 14px;font-size:11px;color:var(--txt-3);border-top:1px solid var(--line);line-height:1.5}
+@media(max-width:640px){.ft-head,.ft-row{grid-template-columns:minmax(0,1fr) 64px}.ft-head span:nth-child(3),.ft-head span:nth-child(4),.ft-row .ft-time{display:none}.ft-acts{grid-column:1/-1;justify-content:flex-start}}
 /* 思维导图 */
 .embed-host .note-mindmap{padding:14px;overflow:auto}
 .embed-host .nm-svg{width:100%;height:auto;min-height:420px;display:block}
