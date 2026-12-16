@@ -3968,7 +3968,7 @@ window.WorkspaceNotes={
 /* 右侧详情抽屉：点击项目后从右滑出，覆盖显示，不占网格列 */
 .pv-detail-mask{position:fixed;inset:0;z-index:340;background:rgba(4,7,12,.5);backdrop-filter:blur(2px);opacity:0;visibility:hidden;transition:opacity .24s ease,visibility .24s ease}
 .pv-detail-mask.open{opacity:1;visibility:visible}
-.pv-detail{position:fixed;top:0;right:0;bottom:0;width:min(420px,92vw);z-index:350;padding:20px 20px 26px;overflow:auto;transform:translateX(103%);transition:transform .28s cubic-bezier(.4,0,.2,1);box-shadow:-16px 0 48px rgba(4,7,12,.34)}
+.pv-detail{position:fixed;top:0;right:0;bottom:0;width:min(420px,92vw);z-index:350;padding:20px 20px 26px;overflow:auto;transform:translateX(103%);transition:transform .28s cubic-bezier(.4,0,.2,1);background:var(--panel-solid);border-left:1px solid var(--line-hi);box-shadow:-20px 0 60px rgba(4,7,12,.4)}
 .pv-detail.open{transform:none}
 .pv-detail-close{position:absolute;top:14px;right:14px;width:30px;height:30px;border:1px solid var(--line);border-radius:9px;background:rgba(var(--ovr),.05);color:var(--txt-2);font-size:15px;line-height:1;cursor:pointer;display:grid;place-items:center}
 .pv-detail-close:hover{background:rgba(var(--ovr),.1);color:var(--txt);border-color:var(--line-hi)}
