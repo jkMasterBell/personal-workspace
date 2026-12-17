@@ -5792,7 +5792,7 @@ window.WorkspaceKnowledge={
     renderStatus(c);
   }
   function renderStatus(c){
-    var ok=!!(c.enabled&&c.baseUrl&&c.model&&c.apiKey);
+    var ok=!!(c.enabled&&c.baseUrl&&c.model&&(c.apiKey||c.provider==='ollama'));
     var cls=ok?'ok':(c.enabled?'':'off');
     var label=ok?'已配置 · 可调用':(c.enabled?'未配置完整':'已停用');
     $('setStatus').innerHTML='<span class="set-status '+cls+'"><span class="dot"></span>'+label+' · '+maskKey(c.apiKey)+'</span>';
@@ -5819,7 +5819,7 @@ window.WorkspaceKnowledge={
     setTimeout(function(){URL.revokeObjectURL(a.href);},1000);
   }
   async function chat(messages,opts){
-    var c=load(),o=opts||{};
+    var o=opts||{},c=o.config||load();
     if(!c.enabled)throw new Error('API 已在设置中心停用');
     var base=String(c.baseUrl||'').replace(/\/+$/,'');
     if(!base||!c.model)throw new Error('请先在设置中心填写 Base URL 与模型 ID');
@@ -5862,9 +5862,11 @@ window.WorkspaceKnowledge={
     showResult('正在连接 '+endpoint()+' …');
     try{
       var c=collect();
-      var reply=await chat([{role:'user',content:'请只回复 OK 两个字母。'}],{temperature:0,maxTokens:16});
+      var testTokens=Math.max(1024,Number(c.maxTokens)||0);
+      var reply=await chat([{role:'user',content:'请只回复 OK 两个字母。'}],{temperature:0,maxTokens:testTokens,config:c});
       c.tested_at=now();save(c);fill();
-      showResult('✓ 连接成功\n模型：'+c.model+'\n回复：'+String(reply).trim().slice(0,120),'ok');
+      var answer=String(reply==null?'':reply).trim();
+      showResult('✓ 连接成功\n模型：'+c.model+'\n输出预算：'+testTokens+' tokens\n回复：'+(answer||'（模型未返回正文）'),'ok');
       toast('API 连接正常');
     }catch(e){
       showResult('✗ 连接失败：'+e.message+'\n常见原因：密钥无效、模型 ID 错误、余额不足、网络不可达或浏览器 CORS 限制。','err');
