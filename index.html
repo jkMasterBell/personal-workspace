@@ -9,6 +9,14 @@
 <script src="lib/module-prefs.js"></script>
 <script src="lib/reports.js"></script>
 <script>
+/* 统一弹窗遮罩关闭：按下与松开都在遮罩上才触发，避免从弹窗内拖到外部误关 */
+window.bindBackdropClose=function(el,close){
+  if(!el||typeof close!=='function')return;
+  var down=false;
+  el.addEventListener('pointerdown',function(e){down=e.target===el;});
+  el.addEventListener('pointerup',function(e){if(down&&e.target===el)close();down=false;});
+  el.addEventListener('pointercancel',function(){down=false;});
+};
 /* 主题控制器：auto 跟随系统 / light / dark，全站共享 pw_theme */
 (function(){
   var KEY='pw_theme';
@@ -1702,7 +1710,7 @@ function closeDetail(){
   $('detail').classList.remove('open');$('detailMask').classList.remove('open');
 }
 function bindDetailDrawer(){
-  $('detailMask').onclick=closeDetail;
+  bindBackdropClose($('detailMask'),closeDetail);
   $('detail').addEventListener('click',e=>{
     if(e.target.closest('.detail-head .x')){e.stopPropagation();closeDetail();}
   });
@@ -1977,7 +1985,7 @@ function bind(){
     $('newModal').classList.add('open');setTimeout(()=>$('nTitle').focus(),50);
   };
   $('nCancel').onclick=()=>$('newModal').classList.remove('open');
-  $('newModal').onclick=e=>{if(e.target===$('newModal'))$('newModal').classList.remove('open');};
+  bindBackdropClose($('newModal'),()=>$('newModal').classList.remove('open'));
   $('nSave').onclick=()=>saveNewTask();
   // 搜索：仅更新持久状态，渲染统一交给 renderGroups()，避免状态与视图脱节
   $('globalSearch').addEventListener('input',e=>{
@@ -3792,7 +3800,7 @@ function bind(){
   if($('ftRefresh'))$('ftRefresh').onclick=renderFileTree;
   $('btnCancel').onclick=closeModal;
   $('noteForm').addEventListener('submit',submit);
-  $('noteModal').addEventListener('click',e=>{if(e.target===$('noteModal'))closeModal();});
+  bindBackdropClose($('noteModal'),closeModal);
   $('btnExport').onclick=exportJSON;
   $('btnCsv').onclick=exportCSV;
   $('btnImport').onclick=()=>$('importModal').classList.add('open');
@@ -3812,7 +3820,7 @@ function bind(){
     if(!hasFiles(e))return;e.preventDefault();dragDepth=0;root.classList.remove('drop-active');
     const items=await collectDropItems(e.dataTransfer);await addDroppedNotes(items);
   });
-  $('importModal').addEventListener('click',e=>{if(e.target===$('importModal'))$('importModal').classList.remove('open');});
+  bindBackdropClose($('importModal'),()=>$('importModal').classList.remove('open'));
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'){closeModal();$('importModal').classList.remove('open');}
     if(e.key==='/'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)&&!root.hidden){e.preventDefault();$('search').focus();}
@@ -4589,18 +4597,18 @@ function bind(){
   const addBtn=$('add'); if(addBtn)addBtn.onclick=()=>openModal(null);
   $('cancel').onclick=closeModal;
   $('form').onsubmit=submit;
-  $('modal').onclick=e=>{if(e.target===$('modal'))closeModal();};
+  bindBackdropClose($('modal'),closeModal);
   /* 右侧详情抽屉：关闭按钮 / 遮罩点击 / Esc 均可收起 */
   const dClose=document.getElementById('pv-detail-close'),dMask=document.getElementById('pv-detail-mask');
   if(dClose)dClose.onclick=closePvDetail;
-  if(dMask)dMask.onclick=closePvDetail;
+  if(dMask)bindBackdropClose(dMask,closePvDetail);
   $('addms').onclick=()=>{msDraft.push({id:genId(),name:'',due:null,done:false});renderMs();};
   $('export').onclick=exportJson;
   $('csv').onclick=exportCsv;
   $('import').onclick=()=>$('importmodal').classList.add('on');
   $('icancel').onclick=()=>$('importmodal').classList.remove('on');
   $('ido').onclick=doImport;
-  $('importmodal').onclick=e=>{if(e.target===$('importmodal'))$('importmodal').classList.remove('on');};
+  bindBackdropClose($('importmodal'),()=>$('importmodal').classList.remove('on'));
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'){closeModal();$('importmodal').classList.remove('on');closePvDetail();}
     if(e.key==='/'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){e.preventDefault();$('search').focus();}
@@ -5407,7 +5415,7 @@ function bind(){
   $('btnAI').onclick=openAIModal;
   $('btnAICancel').onclick=()=>$('aiModal').classList.remove('open');
   $('btnAIClose').onclick=()=>$('aiModal').classList.remove('open');
-  $('aiModal').addEventListener('click',e=>{if(e.target===$('aiModal'))$('aiModal').classList.remove('open');});
+  bindBackdropClose($('aiModal'),()=>$('aiModal').classList.remove('open'));
   $('aiProject').onchange=renderAIList;
   $('aiExt').onchange=renderAIList;
   $('aiSearch').oninput=renderAIList;
@@ -5428,13 +5436,13 @@ function bind(){
   if($('btnAdd'))$('btnAdd').onclick=()=>openModal(null);
   $('btnCancel').onclick=closeModal;
   $('kbForm').addEventListener('submit',submit);
-  $('kbModal').addEventListener('click',e=>{if(e.target===$('kbModal'))closeModal();});
+  bindBackdropClose($('kbModal'),closeModal);
   $('btnExport').onclick=exportJSON;
   $('btnCsv').onclick=exportCSV;
   $('btnImport').onclick=()=>$('importModal').classList.add('open');
   $('btnImportCancel').onclick=()=>$('importModal').classList.remove('open');
   $('btnImportDo').onclick=doImport;
-  $('importModal').addEventListener('click',e=>{if(e.target===$('importModal'))$('importModal').classList.remove('open');});
+  bindBackdropClose($('importModal'),()=>$('importModal').classList.remove('open'));
   document.addEventListener('keydown',e=>{
     if(root.hidden)return;
     if(e.key==='Escape'){closeModal();$('importModal').classList.remove('open');$('aiModal').classList.remove('open');}
