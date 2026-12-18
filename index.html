@@ -2702,7 +2702,7 @@ function renderPriorityChart(){
   var box=$('chartPriority');box.textContent='';
   var prios=['P0','P1','P2','P3'];
   if(!records.length){$('prioritySub').textContent='暂无任务';return;}
-  var counts=prios.map(function(p){return records.filter(function(r){return (r.priority||'P2')===p;}).length;});
+  var counts=prios.map(function(p){return records.filter(function(r){return (r.priority||'P2')===p&&r.status!=='completed';}).length;});
   var max=Math.max.apply(null,counts.concat([1]));
   var svg=svgEl('svg',{viewBox:'0 0 320 116'});
   prios.forEach(function(p,i){
