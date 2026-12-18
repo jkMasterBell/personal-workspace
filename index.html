@@ -3005,6 +3005,9 @@ window.addEventListener('pw:project-registry-changed',function(){rebuildIndex();
 #em-note .note-dropzone .dz-inner{display:flex;flex-direction:column;align-items:center;gap:8px;padding:24px 32px;border-radius:16px;background:var(--bg-primary);box-shadow:var(--card-shadow);font-weight:700;font-size:16px}
 #em-note .note-dropzone .dz-icon{font-size:30px;line-height:1}
 #em-note .note-dropzone .dz-sub{font-size:12px;font-weight:400;color:var(--text-muted)}
+#em-note .toast.warn{border-left-color:var(--warning);background:rgba(240,140,0,.10)}
+#em-note .org-path{font-family:ui-monospace,Consolas,monospace;font-size:11px;word-break:break-all;background:rgba(var(--ovr),.06);padding:8px 10px;border-radius:8px;margin:4px 0 12px;color:var(--text-secondary)}
+#em-note .org-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 </style>
 
 
@@ -3042,6 +3045,7 @@ window.addEventListener('pw:project-registry-changed',function(){rebuildIndex();
         <span class="ft-crumb" id="ftCrumb">files/</span>
         <span class="ft-spacer"></span>
         <button class="btn btn-sm" id="ftNewFolder" title="在当前目录新建文件夹">＋ 新建文件夹</button>
+        <button class="btn btn-sm" id="btnOrganize" title="按所属项目和分类整理 files/ 下的笔记源文件">按项目整理</button>
         <button class="btn btn-sm" id="ftRefresh" title="刷新目录">↻ 刷新</button>
       </div>
       <div class="ft-head"><span>名称</span><span>大小</span><span>修改时间</span><span>操作</span></div>
@@ -3055,6 +3059,19 @@ window.addEventListener('pw:project-registry-changed',function(){rebuildIndex();
   </div>
 
 <!-- 笔记编辑弹窗 -->
+<div class="modal" id="orgModal">
+  <div class="modal-box">
+    <h2>文件重名冲突</h2>
+    <div class="desc" id="orgDesc"></div>
+    <div class="field"><label>目标位置已存在同名文件</label><div class="org-path" id="orgTarget"></div></div>
+    <div class="modal-foot" style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" id="orgBtnCancel">跳过本次</button>
+      <button class="btn" id="orgBtnSuffix">加 _2</button>
+      <button class="btn btn-danger" id="orgBtnOverwrite">覆盖</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="noteModal">
   <div class="modal-box">
     <h2 id="modalTitle">新建笔记</h2>
@@ -3478,6 +3495,132 @@ async function fmNewFolder(){
   if(o.ok){toast('已新建文件夹');renderFileTree();}
   else toast('新建失败：'+(o.error||'未知错误'),'err');
 }
+/* ===== 笔记源文件按「项目/分类」物理归档 ===== */
+function orgSeg(s){
+  return String(s==null?'':s).replace(/[\\/:*?"<>|]/g,'_').replace(/\s+/g,' ').trim().slice(0,80)||'未命名';
+}
+function orgProjectLabel(pid){
+  if(!pid)return '未归属';
+  try{return (window.PwSync&&PwSync.projectLabel)?PwSync.projectLabel(pid):pid;}catch(e){return pid;}
+}
+function orgTarget(r){
+  const sf=String(r.source_file||'').replace(/\\/g,'/');
+  if(sf.indexOf('files/')!==0)return null;
+  const base=sf.split('/').pop();
+  if(!base)return null;
+  const dirRel=orgSeg(orgProjectLabel(r.project))+'/'+orgSeg(r.category||'未分类');
+  return {dirRel:dirRel,name:base,full:'files/'+dirRel+'/'+base,srcRel:sf.slice(6)};
+}
+function orgSuffixName(name,taken){
+  const m=String(name).match(/^(.*?)(\.[^.]*)?$/);
+  const stem=m[1],ext=m[2]||'';let i=2,n=stem+'_'+i+ext;
+  while(taken.indexOf(n)>=0){i++;n=stem+'_'+i+ext;}
+  return n;
+}
+async function orgListDir(rel){const o=await ftCall('/fm/list',{path:rel||''});return o.ok?(o.entries||[]):[];}
+async function orgEnsureDir(dirRel){
+  const parts=String(dirRel).split('/').filter(Boolean);let cur='';
+  for(const p of parts){
+    const o=await ftCall('/fm/mkdir',{path:cur,name:p});
+    if(!o.ok&&o.error!=='already exists')return {ok:false,error:o.error||'mkdir failed'};
+    cur=cur?cur+'/'+p:p;
+  }
+  return {ok:true,path:cur};
+}
+function orgConflict(full){
+  return new Promise(resolve=>{
+    const m=$('orgModal');
+    $('orgDesc').textContent='「'+full+'」已存在同名文件，请选择处理方式。';
+    $('orgTarget').textContent=full;
+    m.classList.add('open');
+    const done=v=>{m.classList.remove('open');resolve(v);};
+    $('orgBtnCancel').onclick=()=>done('skip');
+    $('orgBtnSuffix').onclick=()=>done('suffix');
+    $('orgBtnOverwrite').onclick=()=>done('overwrite');
+  });
+}
+async function orgApply(srcRel,dirRel,name,mode){
+  if(mode==='overwrite'){
+    const d=await ftCall('/fm/delete',{path:dirRel+'/'+name});
+    if(!d.ok)return {ok:false,error:'删除冲突文件失败：'+(d.error||'')};
+  }
+  let finalName=name;
+  if(mode==='suffix'){
+    const entries=await orgListDir(dirRel);
+    finalName=orgSuffixName(name,entries.filter(e=>e.type!=='dir').map(e=>e.name));
+    const srcDir=srcRel.split('/').slice(0,-1).join('/'),srcName=srcRel.split('/').pop();
+    const rn=await ftCall('/fm/rename',{path:srcDir,from:srcName,name:finalName});
+    if(!rn.ok)return {ok:false,error:'改名失败：'+(rn.error||'')};
+    const mv=await ftCall('/fm/move',{path:srcDir+'/'+finalName,to:dirRel});
+    if(!mv.ok)return {ok:false,error:'移动失败：'+(mv.error||'')};
+    return {ok:true,full:'files/'+dirRel+'/'+finalName,mode:mode};
+  }
+  const mv=await ftCall('/fm/move',{path:srcRel,to:dirRel});
+  if(!mv.ok)return {ok:false,error:'移动失败：'+(mv.error||'')};
+  return {ok:true,full:'files/'+dirRel+'/'+name,mode:mode};
+}
+function orgApplyRecord(r,res,mode){
+  const oldSrc=r.source_file;
+  r.source_file=res.full;
+  r.content_md=String(r.content_md||'').replace(/^> 来源文件：.*/, '> 来源文件：'+res.full);
+  r.extra=r.extra||{};
+  r.extra.file_org={project:r.project||'',category:r.category||'',path:res.full,mode:mode,at:nowISO()};
+  r.updated_at=nowISO();
+  return {id:r.id,title:r.title,from:oldSrc,to:res.full,mode:mode};
+}
+async function organizeOne(r){
+  if(r.extra&&r.extra.file_org&&r.extra.file_org.manual)return {changed:false};
+  const t=orgTarget(r);
+  if(!t)return {changed:false};
+  if(t.srcRel===t.dirRel+'/'+t.name)return {changed:false};
+  const d=await orgEnsureDir(t.dirRel);
+  if(!d.ok)return {changed:false,error:d.error};
+  const entries=await orgListDir(t.dirRel);
+  let mode='normal';
+  if(entries.some(e=>e.name===t.name)){
+    mode=await orgConflict(t.full);
+    if(mode==='skip')return {changed:false};
+  }
+  const res=await orgApply(t.srcRel,t.dirRel,t.name,mode);
+  if(!res.ok)return {changed:false,error:res.error};
+  const mv=orgApplyRecord(r,res,mode);
+  if(mode!=='normal')toast('⚠ 目标重名，已按「'+(mode==='overwrite'?'覆盖':'加 _2')+'」处理','warn');
+  return {changed:true,move:mv,mode:mode};
+}
+async function organizeAll(){
+  const jobs=[];
+  for(const r of records){
+    if(r.extra&&r.extra.file_org&&r.extra.file_org.manual)continue;
+    const t=orgTarget(r);
+    if(!t)continue;
+    if(t.srcRel===t.dirRel+'/'+t.name)continue;
+    jobs.push({r:r,t:t});
+  }
+  if(!jobs.length){toast('没有需要整理的笔记源文件（来源需在 files/ 下）','warn');return;}
+  const lines=jobs.map(j=>j.t.srcRel+'  →  '+j.t.full);
+  if(!confirm('将整理 '+jobs.length+' 个笔记源文件到 files/<项目>/<分类>/：\n\n'+lines.slice(0,12).join('\n')+(lines.length>12?'\n…':'')))return;
+  const manifest=[];let ok=0,skip=0,fail=0,conflict=0;
+  for(const j of jobs){
+    const d=await orgEnsureDir(j.t.dirRel);
+    if(!d.ok){fail++;toast('建目录失败「'+j.t.name+'」：'+d.error,'err');continue;}
+    const entries=await orgListDir(j.t.dirRel);
+    let mode='normal';
+    if(entries.some(e=>e.name===j.t.name)){
+      conflict++;mode=await orgConflict(j.t.full);
+      if(mode==='skip'){skip++;continue;}
+    }
+    const res=await orgApply(j.t.srcRel,j.t.dirRel,j.t.name,mode);
+    if(!res.ok){fail++;toast('整理失败「'+j.t.name+'」：'+res.error,'err');continue;}
+    manifest.push(orgApplyRecord(j.r,res,mode));ok++;
+    if(mode!=='normal')toast('⚠ 「'+j.t.name+'」已按「'+(mode==='overwrite'?'覆盖':'加 _2')+'」处理','warn');
+  }
+  if(manifest.length){
+    download('file-org-rollback-'+Date.now()+'.json',JSON.stringify({created_at:nowISO(),moves:manifest},null,2));
+    await persist();
+  }
+  toast('整理完成：成功 '+ok+'，跳过 '+skip+'，冲突 '+conflict+'，失败 '+fail,(conflict||fail)?'warn':'');
+  renderFileTree();
+}
 // 文件改名/移动后，同步更新关联笔记的 source_file，避免笔记指向失效
 function syncNoteSource(oldRel,newRel,isDir){
   if(isDir){
@@ -3617,6 +3760,8 @@ function submit(e){
     toast('已新建笔记');
   }
   closeModal();persist();
+  const target=id?records.find(x=>x.id===id):records[records.length-1];
+  if(target)organizeOne(target).then(out=>{if(out.changed){if(lastEdited)lastEdited.fileMove=out.move;persist();}});
 }
 function remove(id){
   const idx=records.findIndex(x=>x.id===id);if(idx<0)return;
@@ -3626,11 +3771,20 @@ function remove(id){
 function undo(){if(!lastDeleted)return;records.splice(Math.min(lastDeleted.index,records.length),0,lastDeleted.record);lastDeleted=null;persist();toast('已恢复');}
 function undoEdit(){
   if(!lastEdited)return;
-  const {record,index}=lastEdited;
+  const {record,index,fileMove}=lastEdited;
   const cur=records.findIndex(x=>x.id===record.id);
   if(cur>=0)records.splice(cur,1);
   records.splice(Math.min(index,records.length),0,record);
-  lastEdited=null;persist();toast('已撤销编辑，已回滚到编辑前');
+  lastEdited=null;persist();
+  if(fileMove){
+    const toRel=String(fileMove.to||'').replace(/^files\//,'');
+    const fromRel=String(fileMove.from||'').replace(/^files\//,'');
+    const fromDir=fromRel.split('/').slice(0,-1).join('/');
+    ftCall('/fm/move',{path:toRel,to:fromDir}).then(o=>{
+      if(o.ok){if(noteView==='filetree')renderFileTree();toast('已撤销编辑，文件已移回原位置');}
+      else toast('记录已回滚，但文件移回失败：'+(o.error||'未知错误'),'err');
+    });
+  }else toast('已撤销编辑，已回滚到编辑前');
 }
 
 /* ===== 导入导出 ===== */
@@ -3666,7 +3820,7 @@ function doImport(){
 
 /* ===== Toast ===== */
 function toast(msg,type,action){
-  const t=document.createElement('div');t.className='toast'+(type==='err'?' err':'');
+  const t=document.createElement('div');t.className='toast'+(type==='err'?' err':'')+(type==='warn'?' warn':'');
   t.appendChild(document.createTextNode(msg));
   if(action){const b=document.createElement('button');b.textContent=action.label;b.onclick=()=>{action.fn();t.remove();};t.appendChild(b);}
   $('mNoteToasts').appendChild(t);setTimeout(()=>t.remove(),action?6000:3500);
@@ -3797,7 +3951,9 @@ function bind(){
     saveNoteView(noteView);render();
   });
   if($('ftNewFolder'))$('ftNewFolder').onclick=fmNewFolder;
+  if($('btnOrganize'))$('btnOrganize').onclick=organizeAll;
   if($('ftRefresh'))$('ftRefresh').onclick=renderFileTree;
+  bindBackdropClose($('orgModal'),()=>{});
   $('btnCancel').onclick=closeModal;
   $('noteForm').addEventListener('submit',submit);
   bindBackdropClose($('noteModal'),closeModal);
