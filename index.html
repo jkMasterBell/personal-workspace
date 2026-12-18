@@ -3063,7 +3063,7 @@ window.addEventListener('pw:project-registry-changed',function(){rebuildIndex();
       <div class="field"><label>标题 *</label><input class="input" id="nTitle" required maxlength="200"></div>
       <div class="row">
         <div class="field"><label>分类（可改）</label>
-          <select class="select" id="nCategory"><option>技术笔记</option><option>会议纪要</option><option>参考资料</option><option>代码片段</option></select>
+          <select class="select" id="nCategory"><option>技术笔记</option><option>会议纪要</option><option>参考资料</option><option>代码片段</option><option>成果交付</option></select>
         </div>
         <div class="field"><label>关联项目</label><select class="select" id="nProject"><option value="">无</option></select></div>
       </div>
@@ -3103,7 +3103,7 @@ const STORAGE_KEY='pw_notes_v1';
 const PROJ_KEY='pw_projects_v1';
 const SCHEMA='1.0.0';
 const DATA_FILE='data/notes.json';
-const CAT_CLASS={'技术笔记':'cat-tech','会议纪要':'cat-mtg','参考资料':'cat-ref','代码片段':'cat-tech'};
+const CAT_CLASS={'技术笔记':'cat-tech','会议纪要':'cat-mtg','参考资料':'cat-ref','代码片段':'cat-tech','成果交付':'cat-ref'};
 const VIEW_KEY='pw_note_view';
 const root=document.getElementById('em-note');const $=id=>root.querySelector('#'+id);
 function loadNoteView(){try{const v=localStorage.getItem(VIEW_KEY);return ['grid','list','mindmap','filetree'].indexOf(v)>=0?v:'grid';}catch(e){return 'grid';}}
