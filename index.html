@@ -1225,6 +1225,15 @@ function renderStats(){
       '<div class="num">'+num+'</div>';
     d.onclick=(e)=>{
       if(state==='error'){toast('数据加载失败，请点击看板区的「重新加载」');return;}
+      // 逾期卡：跳到任务工作台的逾期列（跨 IIFE，用全局 API）；其余卡维持主页内筛选
+      if(c.key==='over'){
+        statFilter='';renderStats();
+        if(typeof window.showEmbed==='function')window.showEmbed('task');
+        setTimeout(function(){
+          if(window.PwTaskBoard&&typeof window.PwTaskBoard.focusOverdue==='function')window.PwTaskBoard.focusOverdue();
+        },120);
+        return;
+      }
       statFilter=statFilter===c.key?'':c.key;
       searchQuery='';$('globalSearch').value='';
       renderStats();renderGroups();
@@ -1860,6 +1869,16 @@ function renderNotifPanel(){
       const id=el.getAttribute('data-nid');
       writeNotifs(readNotifs().map(n=>n.id===id?{...n,unread:false}:n));
       updateNotifBadge();renderNotifPanel();
+      // 任务类通知（overdue:/due:）：跳到工作台并定位对应任务
+      var m=/^(overdue|due):(.+)$/.exec(id||'');
+      if(m){
+        var taskId=m[2];
+        closeNotif();
+        if(typeof window.showEmbed==='function')window.showEmbed('task');
+        setTimeout(function(){
+          if(window.PwTaskBoard&&typeof window.PwTaskBoard.locateTask==='function')window.PwTaskBoard.locateTask(taskId);
+        },120);
+      }
     };
   });
 }
@@ -2243,7 +2262,7 @@ button{cursor:pointer}
 .chip .x:hover{opacity:1}
 
 /* 看板 */
-.board{display:grid;grid-template-columns:repeat(4,minmax(238px,1fr));gap:12px;align-items:start}
+.board{display:grid;grid-template-columns:repeat(5,minmax(198px,1fr));gap:12px;align-items:start}
 .col{
   border:1px solid var(--line);border-radius:var(--r);
   background:rgba(var(--ovr),.028);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);
@@ -2259,6 +2278,14 @@ button{cursor:pointer}
 .col-dot.in_progress{background:var(--blue)}
 .col-dot.blocked{background:var(--red)}
 .col-dot.completed{background:var(--accent)}
+.col-dot.overdue{background:var(--red);box-shadow:0 0 0 3px rgba(224,106,114,.18)}
+.col.overdue-col{border-color:rgba(224,106,114,.35);background:rgba(224,106,114,.045)}
+.col.overdue-col .col-head{color:var(--red)}
+.col.overdue-col .col-head b{color:var(--red)}
+.col.focus-flash{animation:colFlash 1.5s ease-in-out 2}
+@keyframes colFlash{0%,100%{box-shadow:none}50%{box-shadow:0 0 0 3px var(--accent-dim),0 0 22px var(--accent-dim)}}
+.task-card.locate-flash{animation:cardFlash 1.4s ease-in-out 2}
+@keyframes cardFlash{0%,100%{box-shadow:var(--shadow);border-color:var(--line)}50%{box-shadow:0 0 0 3px var(--accent-dim);border-color:var(--accent)}}
 .col-head b{margin-left:auto;font-size:11px;color:var(--txt-3);font-variant-numeric:tabular-nums}
 .col-body{padding:10px;display:flex;flex-direction:column;gap:9px;min-height:160px}
 
@@ -2271,6 +2298,9 @@ button{cursor:pointer}
 }
 .task-card:hover{transform:translateY(-2px);border-color:var(--line-hi)}
 .task-card.dragging{opacity:.45;cursor:grabbing}
+.task-card.locked{cursor:default}
+.task-card.locked:hover{transform:none}
+.ov-tip{font-size:9.5px;color:var(--txt-3);margin-top:7px;padding-top:6px;border-top:1px dashed var(--line);text-align:center}
 .task-card.done .t-title{text-decoration:line-through;color:var(--txt-3)}
 .check{
   width:19px;height:19px;border-radius:50%;border:1.5px solid var(--line-hi);
@@ -2589,15 +2619,18 @@ function clearOne(k){
   if(k==='project')$('fProject').value='';
   render();
 }
-function makeCard(r){
+function makeCard(r,locked){
   var card=document.createElement('article');
-  card.className='task-card'+(r.status==='completed'?' done':'');
-  card.draggable=true;card.dataset.id=r.id;
-  card.addEventListener('dragstart',function(e){
-    dragId=r.id;card.classList.add('dragging');
-    if(e.dataTransfer){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',r.id);}
-  });
-  card.addEventListener('dragend',function(){card.classList.remove('dragging');dragId=null;});
+  card.className='task-card'+(r.status==='completed'?' done':'')+(locked?' locked':'');
+  card.dataset.id=r.id;
+  if(!locked){
+    card.draggable=true;
+    card.addEventListener('dragstart',function(e){
+      dragId=r.id;card.classList.add('dragging');
+      if(e.dataTransfer){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',r.id);}
+    });
+    card.addEventListener('dragend',function(){card.classList.remove('dragging');dragId=null;});
+  }
 
   var check=document.createElement('button');
   check.className='check'+(r.status==='completed'?' on':'');
@@ -2765,15 +2798,17 @@ function renderBoard(){
     e.appendChild(node('还没有任务，点「＋ 新建任务」开始'));
     board.appendChild(e);return;
   }
+  // 逾期任务从四状态列吸出，只在逾期列显示（吸出隔离，避免重复计数）
+  var overdueRows=rows.filter(isOver);
   STATUS.forEach(function(s){
     var col=document.createElement('section');col.className='col';col.dataset.status=s.key;
     var head=document.createElement('div');head.className='col-head';
     var dot=document.createElement('span');dot.className='col-dot '+s.key;head.appendChild(dot);
     head.appendChild(node(s.label));
-    var num=document.createElement('b');num.textContent=rows.filter(function(r){return r.status===s.key;}).length;head.appendChild(num);
+    var list=rows.filter(function(r){return r.status===s.key&&!isOver(r);});
+    var num=document.createElement('b');num.textContent=list.length;head.appendChild(num);
     col.appendChild(head);
     var body=document.createElement('div');body.className='col-body';body.dataset.status=s.key;
-    var list=rows.filter(function(r){return r.status===s.key;});
     if(!list.length){var em=document.createElement('div');em.className='col-empty';em.textContent='拖任务到此处';body.appendChild(em);}
     list.forEach(function(r){body.appendChild(makeCard(r));});
     body.addEventListener('dragover',function(e){e.preventDefault();body.closest('.col').classList.add('drag-over');});
@@ -2785,6 +2820,22 @@ function renderBoard(){
     });
     col.appendChild(body);board.appendChild(col);
   });
+  // 第五列：逾期（吸出隔离）。锁定不可拖入/拖出，靠勾选完成或改截止日离开
+  var ovCol=document.createElement('section');ovCol.className='col overdue-col';ovCol.dataset.status='overdue';
+  var ovHead=document.createElement('div');ovHead.className='col-head';
+  var ovDot=document.createElement('span');ovDot.className='col-dot overdue';ovHead.appendChild(ovDot);
+  ovHead.appendChild(node('逾期'));
+  var ovNum=document.createElement('b');ovNum.textContent=overdueRows.length;ovHead.appendChild(ovNum);
+  ovCol.appendChild(ovHead);
+  var ovBody=document.createElement('div');ovBody.className='col-body';ovBody.dataset.status='overdue';
+  if(!overdueRows.length){var ovEm=document.createElement('div');ovEm.className='col-empty';ovEm.textContent='暂无逾期任务';ovBody.appendChild(ovEm);}
+  overdueRows.forEach(function(r){
+    var c=makeCard(r,true);
+    var tip=document.createElement('div');tip.className='ov-tip';
+    tip.textContent='完成或改期后自动离开';c.appendChild(tip);
+    ovBody.appendChild(c);
+  });
+  ovCol.appendChild(ovBody);board.appendChild(ovCol);
   if(filters.q&&rows.length)PwSearch.highlight(board,lastTerms);
 }
 function render(){
@@ -2974,6 +3025,37 @@ function applyHash(){
 /* ============ 启动 ============ */
 loadLocal();rebuildIndex();render();refreshThemeBtn();bind();sync.init();applyHash();
 window.addEventListener('pw:project-registry-changed',function(){rebuildIndex();render();});
+
+/* 跨模块导航 API：供主页逾期统计卡 / 通知中心逾期提醒调用（本模块为 IIFE，需显式暴露） */
+function clearFiltersForNav(){
+  filters.q='';filters.status='';filters.priority='';filters.date='';filters.project='';filters.dueDay='';filters.doneWeek=false;
+  var s=$('search');if(s)s.value='';
+  var sel={fStatus:'',fPriority:'',fDate:'',fProject:''};
+  Object.keys(sel).forEach(function(id){var el=$(id);if(el)el.value='';});
+}
+function flashOnce(el,cls){
+  if(!el)return;
+  try{el.scrollIntoView({behavior:'smooth',block:'center'});}catch(e){}
+  el.classList.remove(cls);void el.offsetWidth;el.classList.add(cls);
+  setTimeout(function(){el.classList.remove(cls);},3200);
+}
+window.PwTaskBoard={
+  focusOverdue:function(){
+    clearFiltersForNav();render();
+    flashOnce(document.querySelector('#board .overdue-col'),'focus-flash');
+  },
+  locateTask:function(id){
+    if(!id)return;
+    clearFiltersForNav();render();
+    var r=findRec(id);
+    if(!r){toast('未找到该任务，可能已删除','err');return;}
+    // 逾期任务落在逾期列，其余落在状态列；两处都按 data-id 定位
+    var card=[].slice.call(document.querySelectorAll('#board .task-card')).filter(function(el){return el.dataset.id===id;})[0];
+    flashOnce(card,'locate-flash');
+    if(!card)toast('任务已归档或已完成，不在当前看板','err');
+  },
+  openEditor:openEditor
+};
 })();
 
 
