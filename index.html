@@ -1008,6 +1008,49 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
     }
   }catch(e){}
 })();
+/* 全局接口回退：设置模板未实例化时，知识库自动总结也能读取已保存的 API/偏好配置。
+   设置中心首次打开后，其模块脚本会覆盖这两个全局对象。 */
+(function(){
+  if(window.ApiConfig)return;
+  var KEY='pw_api_config_v1';
+  var DEFAULT={provider:'deepseek',baseUrl:'',apiKey:'',model:'',temperature:0.2,maxTokens:2048,timeout:60,enabled:true,updated_at:'',tested_at:''};
+  function load(){try{var raw=localStorage.getItem(KEY);if(!raw)return Object.assign({},DEFAULT);return Object.assign({},DEFAULT,JSON.parse(raw)||{});}catch(e){return Object.assign({},DEFAULT);}}
+  function mask(k){if(!k)return '';return k.length<=8?'••••':k.slice(0,4)+'••••'+k.slice(-4);}
+  function isReady(){var c=load();return !!(c.enabled&&c.baseUrl&&c.model&&(c.apiKey||c.provider==='ollama'));}
+  function endpoint(){var c=load(),b=String(c.baseUrl||'').replace(/\/+$/,'');return b?b+'/chat/completions':'';}
+  async function chat(messages,opts){
+    var o=opts||{},c=o.config||load();
+    if(!c.enabled)throw new Error('API 已在设置中心停用');
+    var base=String(c.baseUrl||'').replace(/\/+$/,'');
+    if(!base||!c.model)throw new Error('请先在设置中心填写 Base URL 与模型 ID');
+    if(!c.apiKey&&c.provider!=='ollama')throw new Error('请先填写 API Key');
+    var ctl=new AbortController();
+    var timer=setTimeout(function(){ctl.abort();},(o.timeout||c.timeout||60)*1000);
+    try{
+      var res=await fetch(base+'/chat/completions',{
+        method:'POST',signal:ctl.signal,
+        headers:{'Content-Type':'application/json','Authorization':'Bearer '+(c.apiKey||'ollama')},
+        body:JSON.stringify({model:o.model||c.model,messages:messages,temperature:o.temperature===undefined?c.temperature:o.temperature,max_tokens:o.maxTokens||c.maxTokens,stream:false})
+      });
+      var txt=await res.text(),data={};
+      try{data=JSON.parse(txt);}catch(e){throw new Error('HTTP '+res.status+' 非 JSON 响应：'+txt.slice(0,200));}
+      if(!res.ok)throw new Error('HTTP '+res.status+' '+(data.error&&(data.error.message||data.error.type)||txt.slice(0,200)));
+      if(data.choices&&data.choices[0]&&data.choices[0].message)return data.choices[0].message.content||'';
+      throw new Error('响应缺少 choices[0].message.content');
+    }finally{clearTimeout(timer);}
+  }
+  window.ApiConfig={
+    get:function(){var c=load();return Object.assign({},c,{apiKey:mask(c.apiKey)});},
+    raw:load,isReady:isReady,endpoint:endpoint,chat:chat
+  };
+})();
+(function(){
+  if(window.WorkspaceSettings)return;
+  var KEY='pw_workspace_settings_v1';
+  var DEFAULT={distill:{type:'概念',confidence:'草稿',summaryMax:800,maxFiles:5,concurrency:2,mode:'append',tone:'engineering',dedupe:true,keepSource:true}};
+  function get(){try{var o=JSON.parse(localStorage.getItem(KEY)||'{}')||{};return Object.assign({},DEFAULT,{distill:Object.assign({},DEFAULT.distill,o.distill||{})});}catch(e){return Object.assign({},DEFAULT);}}
+  window.WorkspaceSettings={get:get};
+})();
 (function(){
 'use strict';
 const $=id=>document.getElementById(id);
@@ -5170,7 +5213,7 @@ window.WorkspaceProjects={
   </div>
 </div>
 
-<!-- AI 沉淀弹窗：从文件归档选资料 → WorkBuddy 读文件总结 → 导入回灌 -->
+<!-- AI 沉淀弹窗：从文件归档选资料 → 本地抽取正文并分段总结 → 预览写入知识库 -->
 <div class="modal" id="aiModal">
   <div class="modal-box">
     <div class="ai-head">
@@ -5182,11 +5225,11 @@ window.WorkspaceProjects={
       <button type="button" class="ai-close" id="btnAIClose" title="关闭">×</button>
     </div>
     <div class="ai-body">
-      <div class="ai-steps" title="流程：勾选归档文件 → 复制提示词（或下载任务包）→ 粘贴到 WorkBuddy 执行 → AI 读取真实文件内容总结 → 用「导入」回灌本页">
+      <div class="ai-steps" title="本地流程：勾选归档文件 → 自动抽取正文（PDF/PPTX/DOCX/XLSX/文本）→ 分段调用 Ollama 总结 → 预览确认后写入知识库">
         <span class="ai-step"><i>1</i>勾选归档</span><span class="ai-arrow">→</span>
-        <span class="ai-step"><i>2</i>复制提示词 / 下载任务包</span><span class="ai-arrow">→</span>
-        <span class="ai-step"><i>3</i>WorkBuddy 读取并总结</span><span class="ai-arrow">→</span>
-        <span class="ai-step"><i>4</i>导入回灌</span>
+        <span class="ai-step"><i>2</i>抽取正文并分段</span><span class="ai-arrow">→</span>
+        <span class="ai-step"><i>3</i>Ollama 自动总结</span><span class="ai-arrow">→</span>
+        <span class="ai-step"><i>4</i>预览写入知识库</span>
       </div>
       <div class="ai-filters">
         <select class="select" id="aiProject"><option value="">全部项目</option></select>
@@ -5201,8 +5244,29 @@ window.WorkspaceProjects={
     <div class="modal-foot">
       <span class="ai-count" id="aiCount">已选 0 条</span>
       <button type="button" class="btn" id="btnAICancel">关闭</button>
-      <button type="button" class="btn" id="btnAIJob">下载任务包</button>
-      <button type="button" class="btn btn-primary" id="btnAICopy">复制提示词</button>
+      <button type="button" class="btn btn-primary" id="btnAIAuto">自动总结（Ollama）</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="aiPreviewModal">
+  <div class="modal-box">
+    <div class="ai-head">
+      <div class="ai-head-ic">✓</div>
+      <div class="ai-head-txt">
+        <h2>自动总结结果预览</h2>
+        <p class="hint">条目默认为「草稿」，请核对事实与来源后再写入知识库。</p>
+      </div>
+      <button type="button" class="ai-close" id="btnAIPreviewClose" title="关闭">×</button>
+    </div>
+    <div class="ai-body">
+      <div class="ai-info" id="aiPreviewInfo">等待生成…</div>
+      <div class="ai-list" id="aiPreviewList"></div>
+    </div>
+    <div class="modal-foot">
+      <span class="ai-count" id="aiPreviewCount">已选 0 条</span>
+      <button type="button" class="btn" id="btnAIPreviewCancel">取消</button>
+      <button type="button" class="btn btn-primary" id="btnAIPreviewImport">写入知识库</button>
     </div>
   </div>
 </div>
@@ -5494,7 +5558,7 @@ function remove(id){
 }
 function undo(){if(!lastDeleted)return;records.splice(Math.min(lastDeleted.index,records.length),0,lastDeleted.record);lastDeleted=null;persist();toast('已恢复');}
 
-/* ===== AI 沉淀：归档候选 → 提示词/任务包 → WorkBuddy 读文件总结 → 导入回灌 ===== */
+/* ===== AI 沉淀：归档候选筛选 ===== */
 let aiDocs=[],aiSelected=new Set();
 async function loadNotesForAI(){
   try{
@@ -5555,35 +5619,6 @@ function renderAIList(){
   updateAICount();
 }
 function aiSelectedDocs(){return aiDocs.filter(d=>aiSelected.has(d.id));}
-function aiPrompt(docs){
-  const lines=docs.map((d,i)=>(i+1)+'. '+d.id+' | '+(d.title||'')+' | '+(d.source_file||''));
-  return [
-    '请作为个人知识库沉淀助手，完成以下任务：',
-    '',
-    '目标文件：<项目根目录>/data/knowledge.json',
-    '动作：读取下列归档文件的真实内容（不要只看标题），用 AI 总结为知识条目，合并写入该文件的 records 数组（保留已有条目，按 id 去重），并更新顶层 updated_at。',
-    '',
-    '选中资料（DOC ID | 标题 | 绝对路径）：',
-    ...lines,
-    '',
-    '每条输出的 JSON 对象字段：',
-    'id（kb_ai_短名_两位序号）、title、type（概念/排障/决策/方法/片段）、confidence（草稿/已验证/可复用）、summary（一句话结论，≤120字）、content_md（Markdown 纯文本：结论/要点/证据/坑/适用场景）、source_ids（对应的 DOC ID 数组）、project、tags（字符串数组）、created_at、updated_at、origin:"ai"、generated_by:"WorkBuddy AI 沉淀"。',
-    '',
-    '要求：',
-    '1. 先读取文件真实内容再总结，禁止凭标题编造；读不到内容就跳过该条并说明。',
-    '2. 不确定或文档标注未实施的内容置 confidence="草稿" 并注明「待核实」。',
-    '3. 优先沉淀可复用的结论、根因链、决策边界、易踩的坑，不要复述目录。',
-    '4. 完成后报告新增条数与写入的绝对路径。'
-  ].join('\n');
-}
-function copyText(text){
-  if(navigator.clipboard&&window.isSecureContext)return navigator.clipboard.writeText(text);
-  return new Promise((res,rej)=>{
-    const ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';
-    document.body.appendChild(ta);ta.select();
-    try{document.execCommand('copy');res();}catch(e){rej(e);}finally{ta.remove();}
-  });
-}
 async function openAIModal(){
   $('aiModal').classList.add('open');
   $('aiInfo').textContent='正在读取文件归档…';
@@ -5595,17 +5630,261 @@ async function openAIModal(){
   $('aiProject').value='';$('aiExt').value='';$('aiSearch').value='';
   renderAIList();
 }
-function downloadJob(){
-  const docs=aiSelectedDocs();
-  if(!docs.length){toast('请先勾选归档条目','err');return;}
-  const obj={
-    task:'ai_distill',schema_version:'1.0.0',created_at:nowISO(),
-    target:'data/knowledge.json',
-    prompt:aiPrompt(docs),
-    items:docs.map(d=>({id:d.id,title:d.title||'',source_file:d.source_file||'',project:d.project||d.category||''}))
+/* ===== AI 沉淀：本地正文抽取与自动总结（Ollama / ApiConfig.chat） ===== */
+/* 文本归档直接 fetch；PDF/PPTX/DOCX/XLSX 由本机 8081 /extract-text 抽取正文，全程本地完成。 */
+const TEXT_EXT=/\.(md|markdown|txt|text|json|csv|xml|ya?ml|ini|log|html?|js|ts|css|sql)$/i;
+const EXTRACT_EXT=/\.(pdf|pptx|docx|xlsx)$/i; // 由本机 8081 /extract-text 抽取正文
+const AUTO_CHUNK_CHARS=2200; // 每段正文字符上限：控制输入 tokens 与单次 JSON 输出长度
+const AUTO_MAX_CHARS=17600;  // 单文档最多 8 段，防止超长文档耗时过长
+let autoPending=[];
+function splitAutoChunks(text,limit){
+  var s=String(text||'').trim();
+  if(!s)return [];
+  limit=Math.max(600,Math.min(6000,Number(limit)||AUTO_CHUNK_CHARS));
+  if(s.length<=limit)return [{text:s,i:1,n:1}];
+  var lines=s.split('\n'),chunks=[],cur='';
+  function flush(){if(cur.trim())chunks.push(cur.trim());cur='';}
+  for(var i=0;i<lines.length;i++){
+    var line=lines[i];
+    if(line.length>limit){
+      flush();
+      for(var k=0;k<line.length;k+=limit)chunks.push(line.slice(k,k+limit));
+      continue;
+    }
+    if(cur&&cur.length+line.length+1>limit)flush();
+    cur=cur?cur+'\n'+line:line;
+  }
+  flush();
+  // 合并过小的尾段，避免最后单独一次短调用
+  if(chunks.length>1&&chunks[chunks.length-1].length<limit*0.35){
+    var last=chunks.pop();
+    chunks[chunks.length-1]+='\n'+last;
+  }
+  return chunks.map(function(c,idx){return {text:c,i:idx+1,n:chunks.length};});
+}
+function distillPrefs(){
+  var d={type:'概念',confidence:'草稿',summaryMax:800,maxFiles:5,concurrency:2,mode:'append',tone:'engineering',dedupe:true,keepSource:true};
+  try{
+    var p=window.WorkspaceSettings&&WorkspaceSettings.get().distill;
+    if(p&&typeof p==='object')Object.assign(d,p);
+  }catch(e){}
+  d.maxFiles=Math.max(1,Math.min(50,Number(d.maxFiles)||5));
+  d.concurrency=Math.max(1,Math.min(4,Number(d.concurrency)||2));
+  d.summaryMax=Math.max(100,Math.min(4000,Number(d.summaryMax)||800));
+  if(TYPES.indexOf(d.type)<0)d.type='概念';
+  if(CONFS.indexOf(d.confidence)<0)d.confidence='草稿';
+  return d;
+}
+function filesRelPath(src){
+  var s=String(src||'').trim().replace(/\\/g,'/');
+  if(!s||/^https?:\/\//i.test(s))return '';
+  if(s.indexOf('files/')===0)return s.slice(6);
+  var m=/^\/?(?:.*\/)?files\/(.+)$/.exec(s);
+  return m?m[1]:'';
+}
+function textSourceUrl(src){
+  var rel=filesRelPath(src);
+  if(!rel)return '';
+  return '/files/'+rel.split('/').map(function(x){return encodeURIComponent(x);}).join('/');
+}
+async function readDocText(doc){
+  var src=String(doc.source_file||''),rel=filesRelPath(src);
+  if(!rel)return {text:'',reason:'路径不可读取'};
+  if(TEXT_EXT.test(src)){
+    try{
+      var res=await fetch(textSourceUrl(src),{cache:'no-store'});
+      if(!res.ok)return {text:'',reason:'HTTP '+res.status};
+      var txt=String(await res.text()||'').replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trim();
+      if(!txt){
+        var fb=String(doc.content_md||'').replace(/^>\s*来源文件：[^\n]*\n?/,'').trim();
+        if(/^（二进制或未读取的正文/.test(fb))fb='';
+        if(fb.length>=20)return {text:fb.slice(0,AUTO_MAX_CHARS),reason:'使用笔记正文'};
+        return {text:'',reason:'文件为空'};
+      }
+      return {text:txt.slice(0,AUTO_MAX_CHARS),reason:'',truncated:txt.length>AUTO_MAX_CHARS};
+    }catch(e){return {text:'',reason:String(e.message||e)};}
+  }
+  if(!EXTRACT_EXT.test(src))return {text:'',reason:'暂不支持的格式'};
+  // PDF / PPTX / DOCX / XLSX：走本机桥接抽取正文
+  try{
+    var url=(window.PW_BRIDGE_URL||'http://127.0.0.1:8081')+'/extract-text';
+    var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({path:rel,maxChars:AUTO_MAX_CHARS})});
+    var obj=await r.json().catch(function(){return {};});
+    if(!r.ok||!obj.ok)return {text:'',reason:obj.error||('正文抽取失败 HTTP '+r.status)};
+    var body=String(obj.text||'').trim();
+    if(!body)return {text:'',reason:'未抽取到正文（可能是扫描件或纯图片）'};
+    return {text:body.slice(0,AUTO_MAX_CHARS),reason:'',truncated:!!obj.truncated,meta:obj.meta};
+  }catch(e){return {text:'',reason:'需启动本机桥接服务（npm start）'};}
+}
+function autoPrompt(doc,text,prefs,part){
+  var tone={engineering:'工程事实优先：结论、数值、根因、边界条件',concise:'极简要点：只保留可复用结论',teaching:'教学讲解：解释概念与适用场景'}[prefs.tone]||'工程事实优先';
+  var seg=part&&part.n>1?[
+    '分段任务：本文共 '+part.n+' 段，当前为第 '+part.i+' 段；只提炼本段内的事实，不跨段推断。',
+    '输出必须精简：summary 不超过 300 字，content_md 不超过 600 字，确保一条 JSON 完整结束。'
+  ]:[];
+  return [
+    {role:'system',content:'你是个人知识库沉淀助手。只依据给定正文提炼事实，不编造、不复述目录。只输出严格 JSON 数组，不要 Markdown 代码块和解释。'},
+    {role:'user',content:[
+      '来源 DOC ID：'+doc.id,
+      '标题：'+(doc.title||''),
+      '项目：'+(doc.project||''),
+      '总结口吻：'+tone,
+      '生成 1 条知识条目；summary 不超过 '+Math.min(prefs.summaryMax,400)+' 字；content_md 用 Markdown 纯文本，含「结论 / 要点 / 证据 / 坑 / 适用场景」，不超过 600 字。'
+    ].concat(seg,[
+      '字段：title、type、summary、content_md、tags；type 只能取 ['+TYPES.join('/')+']，默认「'+prefs.type+'」。',
+      '证据只能来自下方正文；正文不足、与标题不符或无法判断时返回 []。',
+      '',
+      '正文：',
+      text
+    ]).join('\n')}
+  ];
+}
+function parseAutoJSON(raw){
+  var s=String(raw==null?'':raw).trim();
+  var fence=/^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(s);
+  if(fence)s=fence[1].trim();
+  var o=JSON.parse(s);
+  if(Array.isArray(o))return o;
+  if(o&&Array.isArray(o.records))return o.records;
+  if(o&&typeof o==='object')return [o];
+  return [];
+}
+function makeAutoId(doc,idx){
+  var base=String(doc.id||'doc').replace(/[^a-zA-Z0-9_-]/g,'').slice(-16)||'doc';
+  return 'kb_ai_'+base+'_'+String(idx+1).padStart(2,'0');
+}
+function normalizeAutoEntry(o,doc,prefs,idx){
+  o=o&&typeof o==='object'?o:{};
+  var id=String(o.id||'').trim();
+  if(!id||!/^[a-zA-Z0-9_-]+$/.test(id))id=makeAutoId(doc,idx);
+  var t=nowISO();
+  return {
+    id:id,
+    title:String(o.title||doc.title||'未命名知识').trim(),
+    type:TYPES.indexOf(o.type)>=0?o.type:prefs.type,
+    confidence:prefs.confidence, // AI 生成一律草稿，需人工复核后提升
+    summary:String(o.summary||'').replace(/\s+/g,' ').trim().slice(0,prefs.summaryMax),
+    content_md:String(o.content_md||'').trim(),
+    source_ids:prefs.keepSource?[doc.id]:[],
+    project:String(o.project||doc.project||''),
+    tags:Array.isArray(o.tags)?o.tags.map(function(x){return String(x).trim();}).filter(Boolean):[],
+    created_at:t,updated_at:t,origin:'ai',generated_by:'本地 AI 沉淀 · Ollama'
   };
-  download('ai_distill_job_'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(obj,null,2));
-  toast('任务包已下载，可交给 WorkBuddy 执行');
+}
+function updatePreviewCount(){
+  var n=[].slice.call($('aiPreviewList').querySelectorAll('input[type="checkbox"]')).filter(function(cb){return cb.checked;}).length;
+  $('aiPreviewCount').textContent='已选 '+n+' 条';
+}
+function renderAutoPreview(results,skipped,truncated){
+  autoPending=results;
+  var box=$('aiPreviewList');box.innerHTML='';
+  results.forEach(function(r,i){
+    var row=document.createElement('label');row.className='ai-row sel';
+    var cb=document.createElement('input');cb.type='checkbox';cb.checked=true;cb.dataset.idx=String(i);
+    cb.onchange=function(){row.classList.toggle('sel',cb.checked);updatePreviewCount();};
+    var main=document.createElement('div');main.className='ai-main';
+    var t=document.createElement('div');t.className='ai-title';t.textContent=r.title;
+    var m=document.createElement('div');m.className='ai-meta';
+    [r.type,r.confidence,'来源 '+(r.source_ids||[]).join(',')].filter(Boolean).forEach(function(x){
+      var s=document.createElement('span');s.textContent=x;m.appendChild(s);
+    });
+    var sm=document.createElement('div');sm.className='ai-meta';sm.style.marginTop='4px';sm.textContent=r.summary;
+    main.append(t,m,sm);row.append(cb,main);box.appendChild(row);
+  });
+  var segCount=results.filter(function(r){return r._chunk;}).length;
+  $('aiPreviewInfo').textContent='可写入 '+results.length+' 条'+(segCount?'（分段生成 '+segCount+' 条）':'')
+    +(truncated&&truncated.length?'；'+truncated.length+' 个长文档仅取前 '+AUTO_MAX_CHARS+' 字':'')
+    +(skipped.length?'；跳过 '+skipped.length+' 个来源：'+skipped.map(function(x){return x.title+'（'+x.reason+'）';}).join('、'):'');
+  updatePreviewCount();
+  $('aiPreviewModal').classList.add('open');
+}
+function closeAutoPreview(){$('aiPreviewModal').classList.remove('open');autoPending=[];}
+async function autoDistill(){
+  if(!window.ApiConfig||!ApiConfig.isReady()){toast('请先到设置中心配置并启用 AI 接口（Ollama）','err');return;}
+  var docs=aiSelectedDocs();
+  if(!docs.length){toast('请先勾选归档条目','err');return;}
+  var prefs=distillPrefs();
+  if(docs.length>prefs.maxFiles){toast('单次最多 '+prefs.maxFiles+' 个文件，已取前 '+prefs.maxFiles+' 个');docs=docs.slice(0,prefs.maxFiles);}
+  var btn=$('btnAIAuto'),old=btn.textContent;btn.disabled=true;btn.textContent='读取正文中…';
+  var done=distilledSet(),skipped=[],jobs=[],truncated=[];
+  try{
+    for(var i=0;i<docs.length;i++){
+      var d=docs[i];
+      if(prefs.dedupe&&(done.has(d.id)||jobs.some(function(x){return x.doc.id===d.id;}))){
+        skipped.push({title:d.title||d.id,reason:'已沉淀或重复'});continue;
+      }
+      var got=await readDocText(d);
+      if(!got.text){skipped.push({title:d.title||d.id,reason:got.reason});continue;}
+      if(got.truncated)truncated.push(d.title||d.id);
+      splitAutoChunks(got.text).forEach(function(ch){jobs.push({doc:d,text:ch.text,part:ch});});
+    }
+  }finally{btn.disabled=false;btn.textContent=old;}
+  if(!jobs.length){toast('未取得可总结正文：'+skipped.map(function(x){return x.title+'（'+x.reason+'）';}).join('；'),'err');return;}
+  btn.disabled=true;btn.textContent='总结中 0/'+jobs.length+' 段…';
+  var cfg=ApiConfig.raw(),results=[],failures=[],idx=0,finished=0;
+  async function worker(){
+    while(idx<jobs.length){
+      var cur=jobs[idx++],label=(cur.doc.title||cur.doc.id)+(cur.part.n>1?'（第'+cur.part.i+'/'+cur.part.n+'段）':'');
+      var budget=Math.max(6144,Number(cfg.maxTokens)||0),to=Math.max(300,Number(cfg.timeout)||0);
+      var arr=[],err=null;
+      for(var attempt=0;attempt<2;attempt++){
+        try{
+          var reply=await ApiConfig.chat(autoPrompt(cur.doc,cur.text,prefs,cur.part),{
+            temperature:0.2,maxTokens:budget,timeout:to
+          });
+          arr=parseAutoJSON(reply);
+          if(arr.length){err=null;break;}
+          err=new Error('模型返回空结果');
+        }catch(e){err=e;}
+        budget=Math.min(8192,Math.round(budget*1.5));
+      }
+      arr.forEach(function(o){
+        var entry=normalizeAutoEntry(o,cur.doc,prefs,results.length);
+        if(cur.part.n>1){entry.title=entry.title+'（第'+cur.part.i+'/'+cur.part.n+'段）';entry._chunk=cur.part.i+'/'+cur.part.n;}
+        results.push(entry);
+      });
+      if(err&&!arr.length)failures.push({title:label,reason:String(err.message||err)});
+      finished++;btn.textContent='总结中 '+finished+'/'+jobs.length+' 段…';
+    }
+  }
+  // 本地 Ollama 串行处理，避免多段并发排队与思考 token 挤占
+  var conc=cfg.provider==='ollama'?1:Math.min(prefs.concurrency,jobs.length);
+  try{
+    await Promise.all(Array.from({length:conc},function(){return worker();}));
+  }finally{btn.disabled=false;btn.textContent=old;}
+  failures.forEach(function(f){skipped.push(f);});
+  if(!results.length){toast('未生成可用条目：'+failures.map(function(f){return f.title+'（'+f.reason+'）';}).join('；'),'err');return;}
+  renderAutoPreview(results,skipped,truncated);
+}
+async function importAutoResults(){
+  var picked=[].slice.call($('aiPreviewList').querySelectorAll('input[type="checkbox"]'))
+    .filter(function(cb){return cb.checked;}).map(function(cb){return autoPending[Number(cb.dataset.idx)];}).filter(Boolean);
+  if(!picked.length){toast('请至少选择一条','err');return;}
+  var prefs=distillPrefs(),next=records.slice(),ids={};
+  next.forEach(function(r){ids[String(r.id)]=1;});
+  var pickedSrcs={};
+  picked.forEach(function(item){srcList(item.source_ids).forEach(function(id){pickedSrcs[id]=1;});});
+  var srcKeys=Object.keys(pickedSrcs);
+  var hasSource=function(r){return srcList(r.source_ids).some(function(id){return pickedSrcs[id];});};
+  // 分段条目共享同一来源 ID，去重/覆盖以整批来源为单位判断
+  if(srcKeys.length){
+    if(prefs.mode==='skip'&&next.some(hasSource)){
+      toast('该来源已沉淀，按「跳过」设置未写入','err');return;
+    }
+    if(prefs.mode==='overwrite')next=next.filter(function(r){return !hasSource(r);});
+  }
+  var added=0;
+  picked.forEach(function(item){
+    var r=Object.assign({},item);delete r._chunk;
+    if(ids[String(r.id)]){
+      var base=String(r.id),n=1;while(ids[base+'_'+n])n++;
+      r.id=base+'_'+n;
+    }
+    ids[String(r.id)]=1;next.push(r);added++;
+  });
+  records=next;closeAutoPreview();await persist();
+  toast('已分段写入 '+added+' 条 AI 沉淀（草稿）');
 }
 
 /* ===== 导入导出 ===== */
@@ -5674,13 +5953,11 @@ function bind(){
     list.forEach(d=>all?aiSelected.delete(d.id):aiSelected.add(d.id));
     renderAIList();
   };
-  $('btnAIJob').onclick=downloadJob;
-  $('btnAICopy').onclick=async()=>{
-    const docs=aiSelectedDocs();
-    if(!docs.length){toast('请先勾选归档条目','err');return;}
-    try{await copyText(aiPrompt(docs));toast('提示词已复制（'+docs.length+' 条），粘贴到 WorkBuddy 即可执行');}
-    catch(e){toast('复制失败：'+e.message,'err');}
-  };
+  $('btnAIAuto').onclick=autoDistill;
+  $('btnAIPreviewCancel').onclick=closeAutoPreview;
+  $('btnAIPreviewClose').onclick=closeAutoPreview;
+  bindBackdropClose($('aiPreviewModal'),closeAutoPreview);
+  $('btnAIPreviewImport').onclick=importAutoResults;
   if($('btnAdd'))$('btnAdd').onclick=()=>openModal(null);
   $('btnCancel').onclick=closeModal;
   $('kbForm').addEventListener('submit',submit);
@@ -5828,6 +6105,7 @@ window.WorkspaceKnowledge={
         <div class="field"><label for="setTimeout">超时（秒）</label><input class="input" id="setTimeout" type="number" min="1" max="600" step="1" value="60"></div>
       </div>
 
+      <div class="set-note">思考模型（如 qwen3.6:27b）会先消耗 tokens 做推理，自动总结已自动保证至少 6144 输出 tokens、300 秒超时，并串行分段、失败自动重试一次；非思考模型可按需调低。</div>
       <label class="set-checkline"><input type="checkbox" id="setEnabled" checked> 启用 API（关闭后页面内 AI 调用不可用）</label>
 
       <div class="set-actions">
@@ -5862,7 +6140,7 @@ window.WorkspaceKnowledge={
         <code>ApiConfig.chat(messages, opts)</code> —— 发起对话并返回文本<br>
         <code>ApiConfig.endpoint()</code> —— 完整 chat 接口地址
       </div>
-      <div class="set-note"><b>使用边界：</b>本页只负责配置与连通性验证；知识库的「AI 沉淀」仍按任务包流程执行，后续可直接切换为调用这里配置的接口自动总结。</div>
+      <div class="set-note"><b>使用边界：</b>知识库「AI 沉淀」直接调用这里配置的接口，支持文本与 PDF/PPTX/DOCX/XLSX 归档的本地正文抽取、分段总结与回灌。</div>
     </aside>
         </div>
       </section>

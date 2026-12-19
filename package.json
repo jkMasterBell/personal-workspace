@@ -8,5 +8,9 @@
   },
   "engines": {
     "node": ">=14"
+  },
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "pdf-parse": "^1.1.1"
   }
 }
