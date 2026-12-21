@@ -426,6 +426,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .st-pill.st-pending{color:#98a4b6;background:rgba(152,164,182,.16)}
 .st-pill.st-in_progress{color:#6b9fe8;background:rgba(107,159,232,.18)}
 .st-pill.st-completed{color:#5ed0a8;background:rgba(94,208,168,.16)}
+.st-pill.st-archived{color:var(--txt-3);background:rgba(var(--ovr),.08)}
 .st-pill.st-blocked{color:#e06a72;background:rgba(224,106,114,.18)}
 :root[data-theme="light"] .st-pill.st-pending{color:#526075;background:#eef0f4}
 :root[data-theme="light"] .st-pill.st-in_progress{color:#2f80ed;background:#eaf2fd}
@@ -1051,6 +1052,28 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
   function get(){try{var o=JSON.parse(localStorage.getItem(KEY)||'{}')||{};return Object.assign({},DEFAULT,{distill:Object.assign({},DEFAULT.distill,o.distill||{})});}catch(e){return Object.assign({},DEFAULT);}}
   window.WorkspaceSettings={get:get};
 })();
+/* 已完成任务自动归档：主页与内嵌任务表共用同一判定，避免两处口径漂移。
+   完成后满 7 天自动打 archived 标记，数据仍留在 tasks.json，可在归档区恢复或彻底删除。 */
+(function(){
+  var DAYS=7,MS=DAYS*86400000;
+  function doneTime(r){return r.completed_at||r.updated_at||'';}
+  function shouldArchive(r,now){
+    if(!r||r.status!=='completed'||r.archived)return false;
+    var s=doneTime(r);if(!s)return false;
+    var t=Date.parse(s);
+    return isFinite(t)&&(now-t)>=MS;
+  }
+  function sweep(rows){
+    var now=Date.now(),changed=false;
+    (rows||[]).forEach(function(r){
+      if(shouldArchive(r,now)){
+        r.archived=true;r.archived_at=new Date(now).toISOString();changed=true;
+      }
+    });
+    return changed;
+  }
+  window.PwTaskArchive={DAYS:DAYS,shouldArchive:shouldArchive,sweep:sweep};
+})();
 (function(){
 'use strict';
 const $=id=>document.getElementById(id);
@@ -1289,7 +1312,8 @@ function renderStats(){
 /* ============ 任务分组看板 ============ */
 function viewFilter(ts){return ts;}
 function statFilterTasks(ts){
-  if(!statFilter)return ts;
+  // 默认隐藏已完成任务（完成即隐藏）；统计卡「已完成」或工具栏显式筛已完成时可查看
+  if(!statFilter)return statusFilter==='completed'?ts:ts.filter(x=>x.status!=='completed');
   const t=todayStr();
   if(statFilter==='today')return ts.filter(x=>x.due_date===t&&x.status!=='completed');
   if(statFilter==='doing')return ts.filter(x=>x.status==='in_progress');
@@ -1322,6 +1346,7 @@ function statusPill(st){
   const key=map[st]?st:'pending';
   return '<span class="st-pill st-'+key+'">'+esc(map[key])+'</span>';
 }
+function statusPills(t){return statusPill(t.status)+(t.archived?'<span class="st-pill st-archived">已归档</span>':'');}
 function priTextOf(p){return {P0:'高',P1:'中',P2:'低',P3:'最低',high:'高',medium:'中',low:'低'}[p]||p||'—';}
 function renderGroups(){
   const box=$('groups');box.innerHTML='';
@@ -1366,7 +1391,7 @@ function renderGroups(){
     hit.forEach(t=>{
       const r=document.createElement('div');r.className='task-row'+(selectedId===t.id?' sel':'');
       r.innerHTML='<span class="tid">'+esc(t.id)+'</span><span class="ttl">'+esc(t.title)+'</span>'+
-        '<span class="pri '+t.priority+'">'+esc(priTextOf(t.priority))+'</span>'+statusPill(t.status)+
+        '<span class="pri '+t.priority+'">'+esc(priTextOf(t.priority))+'</span>'+statusPills(t)+
         '<span class="due '+dueClass(t.due_date)+'">'+(t.due_date||'')+'</span>';
       r.onclick=()=>{selectedId=t.id;viewingProj=null;renderGroups();renderDetail();openDetail();};
       g.appendChild(r);
@@ -1393,7 +1418,7 @@ function renderGroups(){
     g.items.forEach(t=>{
       const row=document.createElement('div');row.className='task-row'+(selectedId===t.id?' sel':'');
       row.innerHTML='<span class="tid">'+esc(t.id)+'</span><span class="ttl">'+esc(t.title)+'</span>'+
-        '<span class="pri '+t.priority+'">'+esc(priTextOf(t.priority))+'</span>'+statusPill(t.status)+
+        '<span class="pri '+t.priority+'">'+esc(priTextOf(t.priority))+'</span>'+statusPills(t)+
         '<span class="due '+dueClass(t.due_date)+'">'+(t.due_date||'')+'</span>';
       row.onclick=()=>{selectedId=t.id;viewingProj=null;renderGroups();renderDetail();openDetail();};
       body.appendChild(row);
@@ -1776,6 +1801,9 @@ function toast(msg,type){
   $('toasts').appendChild(t);setTimeout(()=>t.remove(),3000);
 }
 function renderAll(){
+  if(window.PwTaskArchive&&PwTaskArchive.sweep(data.tasks||[])){
+    try{localStorage.setItem(KEYS.tasks,JSON.stringify({schema_version:'1.0.0',updated_at:new Date().toISOString(),records:data.tasks}));}catch(e){}
+  }
   renderStats();renderGroups();renderStack();renderGantt();renderDetail();
   if(typeof updateNotifBadge==='function')updateNotifBadge();
   if(notifOpen&&typeof renderNotifPanel==='function')renderNotifPanel();
@@ -2408,6 +2436,21 @@ button{cursor:pointer}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .drawer-foot{margin-top:auto;padding-top:16px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px}
 
+/* 已归档任务区 */
+.btn.on{border-color:var(--accent);color:var(--txt);background:rgba(var(--accent),.12)}
+.archive-view{padding:4px 0 24px}
+.arch-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.arch-head h2{font-size:16px;margin:0}
+.arch-note{font-size:12px;color:var(--txt-3)}
+.arch-head .btn{margin-left:auto}
+.arch-list{display:flex;flex-direction:column;gap:8px}
+.arch-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel-solid)}
+.arch-main{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0;flex:1}
+.arch-main b{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:360px}
+.arch-main span{font-size:11px;color:var(--txt-3);white-space:nowrap}
+.arch-act{display:flex;gap:6px}
+.arch-empty{padding:36px;text-align:center;color:var(--txt-3);font-size:13px;border:1px dashed var(--line);border-radius:10px}
+
 /* 通用弹窗 / Toast */
 .modal{
   position:fixed;inset:0;background:rgba(4,8,14,.58);z-index:130;
@@ -2467,6 +2510,7 @@ button{cursor:pointer}
     <button class="btn" id="btnExport" title="导出 JSON">导出JSON</button>
     <button class="btn" id="btnCsv" title="导出 CSV">导出CSV</button>
     <button class="btn" id="btnImport" title="导入 JSON">导入</button>
+    <button class="btn" id="btnArchive" title="查看完成满 7 天后自动归档的任务">归档 <span id="archiveCount">0</span></button>
   </section>
 
   <section class="stats" id="wbStats">
@@ -2485,6 +2529,15 @@ button{cursor:pointer}
   <div class="chips" id="chips"></div>
   <section class="board" id="board"></section>
   </div>
+
+  <section class="archive-view" id="archiveView" style="display:none">
+    <div class="arch-head">
+      <h2>🗄 已归档任务</h2>
+      <span class="arch-note">已完成任务满 7 天自动归档，主页默认隐藏；可恢复为待办或彻底删除</span>
+      <button class="btn" id="btnArchiveBack">返回看板</button>
+    </div>
+    <div class="arch-list" id="archiveList"></div>
+  </section>
 
 </main>
 
@@ -2562,6 +2615,14 @@ function loadLocal(){
     records=raw?(JSON.parse(raw).records||[]):[];
     if(window.PwSync&&PwSync.wipeFilter)records=PwSync.wipeFilter(records);
   }catch(e){records=[];}
+  if(window.PwTaskArchive&&PwTaskArchive.sweep(records)){
+    saveLocal();
+    if(typeof sync!=='undefined'&&sync&&sync.hasHandle()){
+      var my=sync.bumpSeq();
+      sync.write().then(function(){if(my===sync.seq())setSync(true,'已自动同步到E盘 · '+sync.stamp());})
+        .catch(function(e){setSync(false,'E盘写入失败');});
+    }
+  }
 }
 function saveLocal(){
   localStorage.setItem(STORAGE_KEY,JSON.stringify({schema_version:SCHEMA,updated_at:nowISO(),records:records}));
@@ -2606,6 +2667,7 @@ function rebuildIndex(){fulltext=PwSearch.buildFulltext(records,textOf);}
 function visible(){
   var qr=PwSearch.query(fulltext,filters.q);lastTerms=qr.terms;
   var rows=records.filter(function(r){
+    if(r.archived)return false; // 归档任务统一在「归档」区查看，不进入看板
     if(qr.ids&&!qr.ids.has(r.id))return false;
     if(filters.status&&r.status!==filters.status)return false;
     if(filters.priority&&r.priority!==filters.priority)return false;
@@ -2628,7 +2690,7 @@ function reloadAll(){loadLocal();rebuildIndex();render();}
 /* ============ 渲染 ============ */
 function renderKPI(){
   var w=PwModulePrefs.inThisWeek;
-  $('kAll').textContent=records.length;
+  $('kAll').textContent=records.filter(function(r){return !r.archived;}).length;
   $('kDoing').textContent=records.filter(function(r){return r.status==='in_progress';}).length;
   $('kOver').textContent=records.filter(isOver).length;
   $('kWeek').textContent=records.filter(function(r){return r.status==='completed'&&w(r.completed_at||r.updated_at);}).length;
@@ -2882,7 +2944,7 @@ function renderBoard(){
   if(filters.q&&rows.length)PwSearch.highlight(board,lastTerms);
 }
 function render(){
-  renderKPI();renderCharts();renderChips();renderBoard();
+  renderKPI();renderCharts();renderChips();renderBoard();renderArchive();
   // 所属项目下拉：项目库 ID 为值、项目名为显示；历史自由值保留为 legacy 候选
   var opts=window.PwSync&&PwSync.projectOptions?PwSync.projectOptions(records):[];
   function fillProj(el,prefix){
@@ -2896,12 +2958,60 @@ function render(){
   fillProj($('fProject'),'全部项目');
 }
 
+/* ============ 已归档任务区 ============ */
+var archiveMode=false;
+function renderArchive(){
+  var box=$('archiveList'),cnt=$('archiveCount');if(!box)return;
+  var rows=records.filter(function(r){return r.archived;})
+    .sort(function(a,b){return String(b.archived_at||'').localeCompare(String(a.archived_at||''));});
+  if(cnt)cnt.textContent=rows.length;
+  if(!rows.length){box.innerHTML='<div class="arch-empty">暂无归档任务</div>';return;}
+  box.innerHTML='';
+  rows.forEach(function(r){
+    var el=document.createElement('div');el.className='arch-row';
+    var main=document.createElement('div');main.className='arch-main';
+    var title=document.createElement('b');title.textContent=r.title||r.id;
+    main.appendChild(title);
+    [['项目',r.project||'未分组'],['完成',String(r.completed_at||'').slice(0,10)],['归档',String(r.archived_at||'').slice(0,10)]].forEach(function(p){
+      var s=document.createElement('span');s.textContent=p[0]+'：'+p[1];main.appendChild(s);
+    });
+    var act=document.createElement('div');act.className='arch-act';
+    var restore=document.createElement('button');restore.className='btn';restore.textContent='恢复为待办';
+    restore.onclick=function(){restoreArchived(r.id);};
+    var del=document.createElement('button');del.className='btn';del.textContent='彻底删除';
+    del.onclick=function(){deleteArchived(r.id);};
+    act.append(restore,del);el.append(main,act);box.appendChild(el);
+  });
+}
+function setArchiveMode(on){
+  archiveMode=!!on;
+  var tv=$('taskView'),av=$('archiveView');
+  if(tv)tv.style.display=archiveMode?'none':'';
+  if(av)av.style.display=archiveMode?'':'none';
+  if($('btnArchive'))$('btnArchive').classList.toggle('on',archiveMode);
+  if(archiveMode)renderArchive();
+}
+function restoreArchived(id){
+  var r=findRec(id);if(!r)return;
+  r.archived=false;delete r.archived_at;
+  r.status='pending';r.completed_at=null;r.updated_at=nowISO();
+  persist();render();toast('已恢复为待办：'+r.title);
+}
+function deleteArchived(id){
+  var r=findRec(id);if(!r)return;
+  if(!window.confirm('彻底删除任务「'+r.title+'」？此操作不可撤销。'))return;
+  records=records.filter(function(x){return x.id!==id;});
+  persist();render();toast('已彻底删除：'+r.title);
+}
+
 /* ============ 操作 ============ */
 function findRec(id){return records.find(function(r){return r.id===id;});}
+function clearArchiveFlag(r){if(r&&r.status!=='completed'){r.archived=false;delete r.archived_at;}}
 function toggleDone(id){
   var r=findRec(id);if(!r)return;
   r.status=r.status==='completed'?'pending':'completed';
   r.completed_at=r.status==='completed'?nowISO():null;
+  clearArchiveFlag(r);
   r.updated_at=nowISO();persist();render();
   toast(r.status==='completed'?'已完成：'+r.title:'已重新打开：'+r.title);
 }
@@ -2909,6 +3019,7 @@ function moveStatus(id,status){
   var r=findRec(id);if(!r||r.status===status)return;
   r.status=status;r.order=Date.now();r.updated_at=nowISO();
   r.completed_at=status==='completed'?(r.completed_at||nowISO()):null;
+  clearArchiveFlag(r);
   persist();render();toast('已移至「'+LABEL[status]+'」');
 }
 function delTask(id){
@@ -2946,6 +3057,7 @@ function submitForm(e){
   });
   // 个人工作台不再使用指派概念，清理历史遗留字段
   delete r.assignee;delete r.participants;
+  clearArchiveFlag(r);
   if(!validDate(r.start_date)||!validDate(r.due_date)){toast('日期格式不正确','err');return;}
   if(old){var i=records.findIndex(function(x){return x.id===old.id;});records[i]=r;}
   else records.push(r);
@@ -3009,6 +3121,8 @@ function bind(){
   $('drawerClose').onclick=closeEditor;$('drawerCancel').onclick=closeEditor;
   $('mask').onclick=closeEditor;$('taskForm').addEventListener('submit',submitForm);
   $('btnExport').onclick=exportJSON;$('btnCsv').onclick=exportCSV;
+  if($('btnArchive'))$('btnArchive').onclick=function(){setArchiveMode(!archiveMode);};
+  if($('btnArchiveBack'))$('btnArchiveBack').onclick=function(){setArchiveMode(false);};
   $('btnImport').onclick=function(){$('importModal').classList.add('open');};
   $('importCancel').onclick=function(){$('importModal').classList.remove('open');};
   $('importDo').onclick=doImport;
@@ -3084,12 +3198,12 @@ function flashOnce(el,cls){
 }
 window.PwTaskBoard={
   focusOverdue:function(){
-    clearFiltersForNav();render();
+    setArchiveMode(false);clearFiltersForNav();render();
     flashOnce(document.querySelector('#board .overdue-col'),'focus-flash');
   },
   locateTask:function(id){
     if(!id)return;
-    clearFiltersForNav();render();
+    setArchiveMode(false);clearFiltersForNav();render();
     var r=findRec(id);
     if(!r){toast('未找到该任务，可能已删除','err');return;}
     // 逾期任务落在逾期列，其余落在状态列；两处都按 data-id 定位
