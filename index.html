@@ -470,11 +470,11 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .gantt-head{display:flex;align-items:center;gap:10px;padding:12px 15px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .gantt-head h2{font-size:14px}
 .gantt-head .month{color:var(--txt-2);font-size:12px;margin-left:8px}
-.gantt-legend{display:flex;align-items:center;gap:16px;margin-left:auto;
+.gantt-legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin-left:auto;
   font-size:11px;color:var(--txt-3)}
-.gantt-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
-.gantt-legend .hi{background:#d04545}
-.gantt-legend .mid{background:#d98c52}
+.gantt-legend span{display:inline-flex;align-items:center;max-width:140px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.gantt-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;flex-shrink:0}
 .gantt-head .mini-btn.ml{margin-left:44px}
 @media(max-width:900px){.gantt-head .mini-btn.ml{margin-left:0}}
 .gantt-wrap{display:grid;grid-template-columns:170px 1fr;height:clamp(260px,calc(100vh - 640px),360px);
@@ -996,7 +996,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
         <div class="gantt-head">
           <h2>任务时间表</h2>
           <span class="month" id="ganttMonth">—</span>
-          <div class="gantt-legend"><span><i class="hi"></i>高</span><span><i class="mid"></i>中</span></div>
+          <div class="gantt-legend" id="ganttLegend"></div>
           <button class="mini-btn ml" id="btnGanttSpan" title="切换时间跨度，刻度按区间长短自动切换（短按日／中按周／长按月）">跨度：自适应 ▾</button>
           <button class="mini-btn" id="btnToday">今天</button>
         </div>
@@ -1620,6 +1620,13 @@ function bindStack(){
 }
 
 /* ============ 甘特图 ============ */
+/* 工期条沿用项目编辑时选定的任意 hex 色，按亮度自动配深浅文字保证可读 */
+function ganttBarColors(hex){
+  const rgb=projRGB(hex).split(',').map(Number);
+  const dark=rgb.map(v=>Math.round(v*.78)).join(',');
+  const lum=(.299*rgb[0]+.587*rgb[1]+.114*rgb[2])/255;
+  return {bg:'linear-gradient(90deg,rgb('+rgb.join(',')+'),rgb('+dark+'))',fg:lum>.65?'#041812':'#fff'};
+}
 function refreshGanttSpanBtn(scale){
   const b=$('btnGanttSpan');if(!b)return;
   const range={auto:'自适应','30':'30天','90':'90天','180':'180天','365':'1年'}[ganttRangeMode]||'自适应';
@@ -1636,6 +1643,7 @@ function renderGantt(){
   // 与主页看板口径一致：已完成任务自动隐藏；满 7 天由 PwTaskArchive 打归档标记，可在归档区查看或恢复
   const ts=data.tasks.filter(x=>x.status!=='completed'&&!x.archived);
   const side=$('ganttSide'),main=$('ganttMain');side.innerHTML='';main.innerHTML='';
+  const legend=$('ganttLegend');if(legend)legend.innerHTML='';
   // 加载态：左侧任务名骨架 + 右侧工期条骨架
   if(state==='loading'){
     side.className='sk-gantt-side';main.className='sk-gantt-main';
@@ -1731,13 +1739,36 @@ function renderGantt(){
     main.innerHTML='<div class="state-empty" style="min-height:110px">当前跨度内暂无任务，可切换「跨度：自适应」查看全部</div>';
     return;
   }
-  const pc={};(data.projects||[]).forEach(x=>{if(x.id)pc[x.id]=x.color||'#5ed0a8';});
+  const pc={};(data.projects||[]).forEach(x=>{
+    if(!x.id)return;
+    const c=x.color||'#5ed0a8';
+    pc[x.id]=c;
+    if(x.name)pc[window.PwSync?PwSync.canonicalProject(x.name):x.name]=c;
+  });
+  // 项目色图例：按当前视野中出现的项目去重展示
+  if(legend){
+    const seen=new Map();
+    vis.forEach(({x})=>{
+      const pk=window.PwSync?PwSync.canonicalProject(x.project):(x.project||'');
+      const key=pk||'未分组';
+      if(!seen.has(key)){
+        const p=(data.projects||[]).find(p=>(p.id===key||p.name===key));
+        seen.set(key,{color:'rgb('+projRGB(pc[key])+')',raw:pc[key]||'#5ed0a8',
+          name:(p&&p.name)||(window.PwSync?PwSync.projectLabel(key):key)||'未分组'});
+      }
+    });
+    seen.forEach((v,k)=>{
+      const s=document.createElement('span');s.title=v.name+'：'+v.raw;
+      s.innerHTML='<i style="background:'+esc(v.color)+'"></i>'+esc(v.name);
+      legend.appendChild(s);
+    });
+  }
   side.innerHTML='<div class="gside-head">任务名称</div>';
   // 左侧：任务列表（单行省略，全文在 title）
   vis.forEach(({x})=>{
     const r=document.createElement('div');r.className='gside-row';
     const pk=window.PwSync?PwSync.canonicalProject(x.project):(x.project||'');
-    r.innerHTML='<span class="gdot" style="background:'+(pc[pk]||'#5ed0a8')+'"></span><span class="gt">'+esc(x.title)+'</span>';
+    r.innerHTML='<span class="gdot" style="background:rgb('+projRGB(pc[pk])+')"></span><span class="gt">'+esc(x.title)+'</span>';
     r.title='点击查看：'+x.title;r.onclick=()=>openGanttTask(x.id);
     side.appendChild(r);
   });
@@ -1762,10 +1793,8 @@ function renderGantt(){
     const bar=document.createElement('div');bar.className='gbar';
     bar.style.left='calc('+left+'% + 2px)';bar.style.width='calc('+w+'% - 4px)';
     const pk=window.PwSync?PwSync.canonicalProject(x.project):(x.project||'');
-    const c=pc[pk]||'#5ed0a8';
-    if(c==='#6b9fe8')bar.classList.add('blue');
-    if(c==='#9b8ae0')bar.classList.add('violet');
-    if(c==='#d9a94f')bar.classList.add('amber');
+    const c=pc[pk]||'#5ed0a8',bc=ganttBarColors(c);
+    bar.style.background=bc.bg;bar.style.color=bc.fg;
     bar.textContent=w>=28?(x.title+'  '+shortRange(sp)):(w>=12?shortRange(sp):'');
     bar.style.top='9px';
     bar.title=x.title+'｜'+full[0]+' → '+full[1]+(x.start_date?'':'（开始日未设，按创建日推定）')+'（点击查看）';
