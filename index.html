@@ -2483,6 +2483,9 @@ button{cursor:pointer}
 .btn-primary:hover{filter:brightness(1.08);color:#041812}
 .btn-danger{color:var(--red);border-color:var(--red)}
 .btn-danger:hover{color:var(--red);border-color:var(--red);background:rgba(224,106,114,.14)}
+/* 归档区「彻底删除」：与其他删除按钮一致，透明背景 + 深红字框 */
+.btn-del-solid{color:#d04444;border-color:#d04444;background:transparent}
+.btn-del-solid:hover{color:#b83838;border-color:#b83838;background:transparent}
 /* 对齐项目总览 .pv-sep：仅右侧留 3px，左侧由 toolbar gap 提供 */
 .tb-sep{width:1px;height:20px;background:var(--line);margin:0 3px}
 .toolbar .tb-sep{margin-left:0}
@@ -2601,9 +2604,9 @@ button{cursor:pointer}
   border-radius:7px;padding:3px 7px;font-size:10px;
 }
 .t-op:hover{color:var(--accent);border-color:var(--accent)}
-/* 删除按钮：实心红底白字，深浅主题一致醒目，与其他操作按钮明确区分 */
-.t-op.del{color:#fff;border-color:#d04444;background:#d04444}
-.t-op.del:hover{color:#fff;border-color:#b83838;background:#b83838}
+/* 删除按钮：透明背景 + 深红字框，深浅主题一致，与其他操作按钮明确区分 */
+.t-op.del{color:#d04444;border-color:#d04444;background:transparent}
+.t-op.del:hover{color:#b83838;border-color:#b83838;background:transparent}
 .col-empty{text-align:center;color:var(--txt-3);font-size:11px;padding:26px 8px;border:1px dashed var(--line);border-radius:11px}
 .board-empty{grid-column:1/-1;text-align:center;padding:60px 16px;color:var(--txt-3);border:1px dashed var(--line);border-radius:var(--r)}
 .board-empty b{display:block;font-size:28px;font-weight:400;opacity:.45;margin-bottom:8px}
@@ -3185,7 +3188,7 @@ function renderArchive(){
     var act=document.createElement('div');act.className='arch-act';
     var restore=document.createElement('button');restore.className='btn';restore.textContent='恢复为待办';
     restore.onclick=function(){restoreArchived(r.id);};
-    var del=document.createElement('button');del.className='btn btn-danger';del.textContent='彻底删除';
+    var del=document.createElement('button');del.className='btn btn-danger btn-del-solid';del.textContent='彻底删除';
     del.onclick=function(){deleteArchived(r.id);};
     act.append(restore,del);el.append(main,act);box.appendChild(el);
   });
@@ -7073,9 +7076,11 @@ window.WorkspaceKnowledge={
 .embed-host .btn-primary:hover{filter:brightness(1.08);color:#041812}
 .embed-host .btn-danger{color:var(--red);border-color:rgba(224,106,114,.28)}
 .embed-host .btn-danger:hover{background:rgba(224,106,114,.12);color:var(--red)}
-/* 笔记卡删除按钮：与任务卡片删除按钮一致，实心红底白字（深浅主题同值） */
-.embed-host .em-note .btn-del-solid{color:#fff;border-color:#d04444;background:#d04444}
-.embed-host .em-note .btn-del-solid:hover{color:#fff;border-color:#b83838;background:#b83838}
+/* 删除按钮通用类（笔记卡/归档区等）：透明背景 + 深红字框，与任务卡片一致（深浅主题同值） */
+.btn-del-solid{color:#d04444;border-color:#d04444;background:transparent}
+.btn-del-solid:hover{color:#b83838;border-color:#b83838;background:transparent}
+.embed-host .btn-del-solid{color:#d04444;border-color:#d04444;background:transparent}
+.embed-host .btn-del-solid:hover{color:#b83838;border-color:#b83838;background:transparent}
 .embed-host .tb-sep{width:1px;height:20px;background:var(--line);margin:0 3px}
 .embed-host .toolbar .tb-sep{margin-left:0}
 /* 标签 / 筛选芯片 */
