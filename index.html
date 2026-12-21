@@ -4328,8 +4328,9 @@ async function collectDropItems(dt){
   return out;
 }
 function hasFiles(e){return !!(e.dataTransfer&&Array.from(e.dataTransfer.types||[]).indexOf('Files')>=0);}
+const DROP_FILE_MAX=120*1024*1024;
 async function saveDroppedFile(file,relPath){
-  if(!file||file.size>50*1024*1024)return null;
+  if(!file||file.size>DROP_FILE_MAX)return null;
   const parts=String(relPath||file.name).replace(/\\/g,'/').split('/').map(s=>s.replace(/[<>:"|?*]/g,'_')).filter(Boolean);
   const key=parts.join('/')||file.name;
   const data=await new Promise(resolve=>{
@@ -4353,7 +4354,7 @@ async function addDroppedNotes(items){
     existing.set(noteKey(r.title,r.source_file||''),r);
     if(r.source_file)existing.set(noteKey(r.title,String(r.source_file).split(/[\\/]/).pop()),r);
   });
-  const added=[],updated=[],stamp=nowISO();let skipped=0,savedCount=0,failedSave=0;
+  const added=[],updated=[],failedNames=[],stamp=nowISO();let skipped=0,savedCount=0,failedSave=0;
   for(const it of items){
     const file=it.file,path=it.path||file.name,base=file.name;
     const ext=extOf(base);
@@ -4361,9 +4362,12 @@ async function addDroppedNotes(items){
     const kp=noteKey(title,path),kb=noteKey(title,base);
     const found=existing.get(kp)||existing.get(kb);
     if(found&&String(found.source_file||'').indexOf('files/')===0){skipped++;continue;}
+    // 先落盘再建笔记：未成功归档的文件不创建/更新笔记，避免留下「有笔记无文件」的悬空来源
+    const saved=await saveDroppedFile(file,path);
+    if(!saved){failedSave++;failedNames.push(base);continue;}
+    savedCount++;
     const text=TEXT_EXT.has(ext)?await readFileText(file):'';
-    const saved=await saveDroppedFile(file,path);if(saved)savedCount++;else failedSave++;
-    const source=saved||path;
+    const source=saved;
     const body='> 来源文件：'+source+'\n\n'+(text||'（二进制或未读取的正文，可在此补充摘要。）');
     let target=found;
     if(target){
@@ -4376,15 +4380,20 @@ async function addDroppedNotes(items){
     }
     existing.set(kp,target);existing.set(kb,target);
   }
-  if(!added.length&&!updated.length){toast('已存在相同笔记，跳过 '+skipped+' 个文件');return;}
+  if(!added.length&&!updated.length){
+    if(failedSave)toast('导入失败：'+failedSave+' 个文件未归档（超过 120MB 或桥接服务异常），已跳过笔记创建：'
+      +(failedNames.slice(0,2).join('、')+(failedNames.length>2?'…':'')),'err');
+    else toast('已存在相同笔记，跳过 '+skipped+' 个文件');
+    return;
+  }
   await persist();
   const parts=[];
   if(added.length)parts.push('新增 '+added.length+' 条');
   if(updated.length)parts.push('修复来源 '+updated.length+' 条');
   if(savedCount)parts.push(savedCount+' 个文件已复制到 files/');
-  if(failedSave)parts.push(failedSave+' 个文件未复制（可能超限或服务未启动）');
+  if(failedSave)parts.push(failedSave+' 个文件未归档（已跳过，不创建悬空笔记）');
   if(skipped)parts.push('跳过重复 '+skipped+' 条');
-  toast('笔记处理完成：'+parts.join('，'));
+  toast('笔记处理完成：'+parts.join('，'),failedSave?'warn':'');
   const first=added[0]||updated[0];
   if(first)setTimeout(()=>openModal(first.id),120);
 }
