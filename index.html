@@ -343,7 +343,9 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 /* 轻量下拉菜单（状态/筛选/排序共用） */
 .mini-menu{position:fixed;z-index:700;min-width:150px;padding:5px;border-radius:10px;
   background:var(--panel-solid);border:1px solid var(--line-hi);box-shadow:var(--shadow);display:none}
-.mini-menu.open{display:block}
+.mini-menu.open{display:block;max-height:min(380px,72vh);overflow-y:auto}
+.mini-menu .mg{padding:7px 11px 4px;font-size:10px;color:var(--txt-3);opacity:.8;white-space:nowrap}
+.mini-menu .mg:not(:first-child){margin-top:4px;border-top:1px solid var(--line)}
 .mini-menu .mi{padding:8px 11px;border-radius:7px;font-size:11.5px;color:var(--txt-2);cursor:pointer;white-space:nowrap}
 .mini-menu .mi:hover{background:rgba(var(--ovr),.06);color:var(--txt)}
 .mini-menu .mi.sel{background:var(--accent-dim);color:var(--accent);font-weight:600}
@@ -655,6 +657,20 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .group-head{padding:13px 17px}
 .task-row{padding:12px 17px}
 .visual{min-height:360px}
+
+/* 看板固定视窗：左侧任务列表成为独立滑动窗口，右侧项目概览不再被长列表拉长 */
+#nativeScroll .board-body{height:clamp(380px,calc(100vh - 430px),560px);align-items:stretch;min-width:0}
+#nativeScroll .groups{
+  min-height:0;min-width:0;max-width:100%;overflow-y:auto;overscroll-behavior:contain;
+  padding-right:4px;scrollbar-width:thin;scrollbar-color:rgba(var(--ovr),.18) transparent
+}
+#nativeScroll .groups>.group{flex:0 0 auto}
+#nativeScroll .groups::-webkit-scrollbar{width:7px}
+#nativeScroll .groups::-webkit-scrollbar-thumb{background:rgba(var(--ovr),.18);border-radius:7px}
+#nativeScroll .groups::-webkit-scrollbar-thumb:hover{background:rgba(var(--ovr),.32)}
+#nativeScroll .groups::-webkit-scrollbar-track{background:transparent}
+#nativeScroll .visual{min-height:0;height:100%}
+
 .gantt-head{padding:15px 18px}
 .gside-row{height:42px}
 .gantt-row{height:42px}
@@ -844,7 +860,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
   .board-head h2{width:100%}
   .tabs{width:100%;overflow-x:auto}
   .tab{white-space:nowrap}
-  .gantt-wrap{grid-template-columns:1fr}
+  .gantt-wrap{grid-template-columns:1fr;height:auto;overflow:visible}
   .gantt-side{display:none}
   .gantt-main{overflow-x:auto}
   .axis,.gantt-grid{min-width:560px}
@@ -852,11 +868,16 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
   .mbox{padding:18px}
   .row2{grid-template-columns:1fr}
   .toasts{bottom:74px;right:12px;left:12px}
+  /* 手机端整页自然滚动，不做内嵌滑动窗口 */
+  #nativeScroll .board-body{height:auto}
+  #nativeScroll .groups{overflow:visible;padding-right:0}
 }
 
-/* 矮屏：压缩 3D 视觉，避免纵向溢出 */
+/* 矮屏：压缩 3D 视觉与看板高度，避免纵向溢出 */
 @media(max-height:620px) and (min-width:901px){
   .visual{min-height:260px}
+  #nativeScroll .board-body{height:300px}
+  .gantt-wrap{height:220px}
   .stack{transform:scale(.78)}
 }
 
@@ -2001,17 +2022,21 @@ let miniMenuEl=null;
 function openMiniMenu(anchor,items,current,onPick){
   closeMiniMenu();
   const m=document.createElement('div');m.className='mini-menu open';
+  const cur=Array.isArray(current)?current:[current];
   items.forEach(it=>{
-    const el=document.createElement('div');el.className='mi'+(it.value===current?' sel':'');
+    if(it.group){const g=document.createElement('div');g.className='mg';g.textContent=it.group;m.appendChild(g);return;}
+    const el=document.createElement('div');el.className='mi'+(cur.includes(it.value)?' sel':'');
     el.textContent=it.label;
     el.onclick=e=>{e.stopPropagation();closeMiniMenu();onPick(it.value);};
     m.appendChild(el);
   });
   document.body.appendChild(m);miniMenuEl=m;
   const r=anchor.getBoundingClientRect();
-  const w=m.offsetWidth||150;
+  const w=m.offsetWidth||150,h=m.offsetHeight||160;
   m.style.left=Math.max(6,Math.min(r.left,window.innerWidth-w-6))+'px';
-  m.style.top=(r.bottom+6)+'px';
+  // 下方空间不足时向上弹出，避免菜单超出视窗
+  const below=window.innerHeight-r.bottom-6;
+  m.style.top=(below>=h?r.bottom+6:Math.max(6,r.top-h-6))+'px';
 }
 function closeMiniMenu(){if(miniMenuEl){miniMenuEl.remove();miniMenuEl=null;}
 }
