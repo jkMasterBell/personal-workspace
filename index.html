@@ -760,22 +760,41 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .search:focus-within,.icon-btn:hover,.mini-btn:hover{background:rgba(186,205,228,.075)}
 
 /* 7) 项目详情（点击居中卡片） */
-.proj-hero{display:flex;align-items:center;gap:12px;padding:15px;border-radius:12px;
-  background:linear-gradient(140deg,rgba(94,208,168,.16),rgba(94,208,168,.03));
-  border:1px solid rgba(94,208,168,.3)}
-.proj-hero .dot{width:40px;height:40px;border-radius:11px;flex-shrink:0;display:grid;place-items:center;
-  font-size:18px;font-weight:800;color:#041812}
-.proj-hero h3{font-size:15px;margin:0 0 3px}
-.proj-hero p{font-size:10.5px;color:var(--txt-3);margin:0}
-.proj-sec{font-size:11px;color:var(--txt-3);margin:4px 0 2px;display:flex;justify-content:space-between}
-.proj-tasks{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto}
-.proj-task{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:9px;cursor:pointer;
-  background:rgba(186,205,228,.04);border:1px solid var(--line);transition:.15s}
-.proj-task:hover{background:rgba(94,208,168,.1);border-color:rgba(94,208,168,.35)}
-.proj-task .t{font-size:11px;flex:1;line-height:1.4}
-.proj-task .pri{font-size:9px;padding:2px 5px;border-radius:5px}
-.proj-task .arrow{color:var(--txt-3);font-size:13px}
-.proj-empty{padding:22px 8px;text-align:center;color:var(--txt-3);font-size:11px;line-height:1.7}
+.proj-hero{display:flex;align-items:center;gap:11px;padding:13px;border-radius:12px;
+  background:linear-gradient(135deg,rgba(var(--p-rgb,94,208,168),.20),rgba(var(--p-rgb,94,208,168),.04));
+  border:1px solid rgba(var(--p-rgb,94,208,168),.34)}
+.proj-hero .dot{width:38px;height:38px;border-radius:11px;flex-shrink:0;display:grid;place-items:center;
+  font-size:17px;font-weight:800;color:#041812;background:rgb(var(--p-rgb,94,208,168));
+  box-shadow:0 6px 16px rgba(var(--p-rgb,94,208,168),.26)}
+.proj-hero-txt{min-width:0;flex:1}
+.proj-hero h3{font-size:13.5px;margin:0 0 5px;line-height:1.35;word-break:break-word}
+.proj-hero-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;color:var(--txt-3)}
+.proj-hero-meta .p-tag{padding:1px 6px;border-radius:5px;background:rgba(var(--p-rgb,94,208,168),.22);
+  color:var(--txt);font-weight:600}
+.proj-desc{font-size:10.5px;line-height:1.65;color:var(--txt-2);padding:0 2px;cursor:pointer;
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.proj-desc.open{display:block}
+.proj-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+.proj-stats>div{border:1px solid var(--line);border-radius:10px;background:rgba(var(--ovr),.025);
+  padding:9px 6px;display:flex;flex-direction:column;gap:3px;align-items:center}
+.proj-stats b{font-size:17px;font-weight:800;line-height:1.1;color:var(--txt);font-variant-numeric:tabular-nums}
+.proj-stats span{font-size:9.5px;color:var(--txt-3)}
+.proj-stats .pct b{color:rgb(var(--p-rgb,94,208,168))}
+.proj-bar{height:5px;border-radius:4px;background:rgba(var(--ovr),.09);overflow:hidden;margin-top:-5px}
+.proj-bar i{display:block;height:100%;border-radius:4px;background:rgb(var(--p-rgb,94,208,168));transition:width .3s}
+.proj-sec{font-size:11px;color:var(--txt-3);margin:2px 0 -4px;display:flex;justify-content:space-between}
+.proj-sec b{color:var(--txt-2);font-weight:600}
+.proj-tasks{display:flex;flex-direction:column;gap:6px;max-height:330px;overflow-y:auto;padding-right:2px}
+.proj-tasks::-webkit-scrollbar{width:6px}
+.proj-tasks::-webkit-scrollbar-thumb{background:rgba(var(--ovr),.18);border-radius:6px}
+.proj-task{display:flex;align-items:center;gap:6px;padding:8px 9px;border-radius:9px;cursor:pointer;
+  background:rgba(var(--ovr),.03);border:1px solid var(--line);transition:.15s;min-width:0}
+.proj-task:hover{background:rgba(var(--p-rgb,94,208,168),.12);border-color:rgba(var(--p-rgb,94,208,168),.4)}
+.proj-task .t{font-size:10.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4}
+.proj-task .pri{font-size:9px;padding:1px 5px;border-radius:5px;flex-shrink:0}
+.proj-task .due{font-size:9.5px;flex-shrink:0}
+.proj-task .arrow{color:var(--txt-3);font-size:13px;flex-shrink:0}
+.proj-empty{padding:18px 8px;text-align:center;color:var(--txt-3);font-size:10.5px;line-height:1.7}
 
 /* ============ 浏览器适配：响应式（置于最后，覆盖前述规则） ============ */
 .detail-mask{display:none}
@@ -1758,44 +1777,61 @@ function renderDetail(){
 
 /* ============ 项目详情（点击居中卡片） ============ */
 let viewingProj=null;   // 记住当前查看的项目，供「返回项目详情」使用
+function projRGB(c){
+  var m=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(c||''));
+  if(!m)return '94,208,168';
+  var h=m[1];if(h.length===3)h=h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+  return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)].join(',');
+}
 function renderProjectDetail(proj){
   const box=$('detail');if(!proj)return;
   viewingProj=proj;
-  const key=proj.name||proj.id;
-  const tasks=data.tasks.filter(t=>(window.PwSync?PwSync.canonicalProject(t.project):(t.project||''))===key);
+  const pid=String(proj.id||''),key=String(proj.name||pid);
+  const aliases=[pid,key,window.PwSync?PwSync.projectLabel(pid):''].filter(Boolean);
+  const tasks=data.tasks.filter(function(t){
+    const raw=String(t.project||'');if(!raw)return false;
+    const canon=window.PwSync?PwSync.canonicalProject(raw):raw;
+    return aliases.indexOf(raw)>=0||aliases.indexOf(canon)>=0;
+  });
   const done=tasks.filter(t=>t.status==='completed').length;
   const pct=tasks.length?Math.round(done/tasks.length*100):0;
-  const color=proj.color||'#5ed0a8';
+  const rgb=projRGB(proj.color);
+  const stLabel={active:'进行中',planning:'筹备中',archived:'已归档'}[proj.status]||proj.status||'';
+  const span=[proj.start_date,proj.end_date].filter(Boolean).join(' → ');
+  box.style.setProperty('--p-rgb',rgb);
   box.innerHTML=
     '<div class="detail-head"><h2>✦ 项目详情</h2><span class="x">✕</span></div>'+
-    '<div class="proj-hero"><div class="dot" style="background:'+color+'">'+esc((proj.name||'项').slice(0,1))+'</div>'+
-      '<div><h3>'+esc(proj.name||'未命名项目')+'</h3><p>项目 ID：'+esc(proj.id||'—')+'</p></div></div>'+
-    '<div class="dcard">'+
-      '<div class="kv">'+
-        '<span class="k">关联任务</span><span class="v">'+tasks.length+' 项</span>'+
-        '<span class="k">已完成</span><span class="v">'+done+' 项</span>'+
-        '<span class="k">完成度</span><span class="v"><span class="st-dot" style="background:'+color+'"></span>'+pct+'%</span>'+
-      '</div>'+
-      '<div class="bar" style="height:5px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden">'+
-        '<i style="display:block;height:100%;width:'+pct+'%;background:'+color+'"></i></div>'+
+    '<div class="proj-hero"><div class="dot">'+esc((proj.name||'项').slice(0,1))+'</div>'+
+      '<div class="proj-hero-txt"><h3>'+esc(proj.name||'未命名项目')+'</h3>'+
+        '<div class="proj-hero-meta">'+(stLabel?'<span class="p-tag">'+esc(stLabel)+'</span>':'')+
+          (span?'<span>'+esc(span)+'</span>':'<span>ID：'+esc(pid||'—')+'</span>')+'</div></div></div>'+
+    (proj.description?'<div class="proj-desc" id="pDesc" title="点击展开/收起完整简介">'+esc(proj.description)+'</div>':'')+
+    '<div class="proj-stats">'+
+      '<div><b>'+tasks.length+'</b><span>关联任务</span></div>'+
+      '<div><b>'+done+'</b><span>已完成</span></div>'+
+      '<div class="pct"><b>'+pct+'%</b><span>完成度</span></div>'+
     '</div>'+
-    '<div class="proj-sec"><span>关联任务 · 点击查看</span><span>'+done+'/'+tasks.length+'</span></div>'+
+    '<div class="proj-bar"><i style="width:'+pct+'%"></i></div>'+
+    '<div class="proj-sec"><span>关联任务 · 点击查看</span><span><b>'+done+'/'+tasks.length+'</b></span></div>'+
     (tasks.length?'<div class="proj-tasks">'+tasks.map(t=>
-      '<div class="proj-task" data-id="'+esc(t.id)+'">'+
+      '<div class="proj-task" data-id="'+esc(t.id)+'" title="'+esc(t.title)+' · '+(t.due_date?esc(t.due_date):'无截止')+'">'+
         statusPill(t.status)+
+        '<span class="pri '+esc(t.priority||'')+'">'+esc(priTextOf(t.priority))+'</span>'+
         '<span class="t">'+esc(t.title)+'</span>'+
-        '<span class="pri '+t.priority+'">'+esc(priTextOf(t.priority))+'</span>'+
+        (t.due_date?'<span class="due '+dueClass(t.due_date)+'">'+esc(String(t.due_date).slice(5))+'</span>':'')+
         '<span class="arrow">›</span>'+
       '</div>').join('')+'</div>'
       :'<div class="proj-empty">该项目暂无关联任务<br>可在「任务表」把所属项目设为「'+esc(key)+'」</div>')+
+    '<div class="proj-sec"><span>项目周报</span></div>'+
     '<div id="projReports"></div>'+
-    '<div class="detail-foot"><button id="pBack">← 返回任务详情</button><button class="primary" id="pGo">打开项目模块</button></div>';
-  if(window.PwReports)PwReports.mount($('projReports'),proj.id||key);
+    '<div class="detail-foot"><button id="pBack">关闭详情</button><button class="primary" id="pGo">打开项目模块</button></div>';
+  if(window.PwReports)PwReports.mount($('projReports'),pid||key);
+  if($('pDesc'))$('pDesc').onclick=()=>$('pDesc').classList.toggle('open');
   box.querySelectorAll('.proj-task').forEach(el=>{
     el.onclick=()=>{selectedId=el.dataset.id;renderGroups();renderDetail();openDetail();};
   });
-  $('pBack').onclick=()=>{if(viewingProj)renderProjectDetail(viewingProj);else renderDetail();openDetail();};
-  $('pGo').onclick=()=>{showEmbed('proj');};
+  $('pBack').onclick=()=>{renderDetail();closeDetail();};
+  $('pGo').onclick=()=>{closeDetail();showEmbed('proj');};
 }
 
 /* ============ 详情抽屉（窄屏） ============ */
