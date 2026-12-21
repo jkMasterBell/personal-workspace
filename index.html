@@ -2878,7 +2878,8 @@ function rebuildIndex(){fulltext=PwSearch.buildFulltext(records,textOf);}
 function visible(){
   var qr=PwSearch.query(fulltext,filters.q);lastTerms=qr.terms;
   var rows=records.filter(function(r){
-    if(r.archived)return false; // 归档任务统一在「归档」区查看，不进入看板
+    // 归档任务（完成满 7 天自动标记）默认隐藏；显式筛选「已完成」时可查看，与主页看板口径一致
+    if(r.archived&&filters.status!=='completed')return false;
     if(qr.ids&&!qr.ids.has(r.id))return false;
     if(filters.status&&r.status!==filters.status)return false;
     if(filters.priority&&r.priority!==filters.priority)return false;
@@ -2963,6 +2964,7 @@ function makeCard(r,locked){
   }
   var meta=document.createElement('div');meta.className='t-meta';
   var pri=document.createElement('span');pri.className='pri '+(r.priority||'P2');pri.textContent=priLabel(r.priority||'P2');meta.appendChild(pri);
+  if(r.archived){var ar=document.createElement('span');ar.className='tag';ar.textContent='已归档';ar.title='完成满 7 天自动归档';meta.appendChild(ar);}
   if(r.due_date){
     var due=document.createElement('span');due.className='tag'+(isOver(r)?' due-over':(r.due_date===todayStr()?' due-today':''));
     due.appendChild(node('截止 '+r.due_date));meta.appendChild(due);
