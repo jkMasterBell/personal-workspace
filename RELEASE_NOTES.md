@@ -181,4 +181,4 @@ npm start
 - 回收站元数据 `.meta.json` 与 `.tmp-` 临时文件不再被当作条目恢复/彻底删除；单条 purge 不存在时返回 404。
 - AI 沉淀在正文抽取阶段也能可靠取消：抽取 fetch 收到 abort 时重抛，循环立即置取消态，仅提示「已取消 AI 总结」。
 - 8080 静态站拒绝 `.git/`、`用户手册.md`、`.env*` 等敏感路径；带 Origin 的请求仅允许本机 8080/8081 端口，无 Origin 的本机脚本（curl / 启动探测）保持可用，`/data/*.json` 与 `/files/` 正常读取不受影响。
-- `start-workspace.ps1` 改为优先读取 8080/8081 的 `/api/health` 判断就绪（`ok:true`），端口监听仅作回退；`User手册.md` 等本地文件仍不入库。
+- `start-workspace.ps1` 改为优先读取 8080/8081 的 `/api/health` 判断就绪（`ok:true`），端口监听仅作回退；`用户手册.md` 等本地文件仍不入库。
