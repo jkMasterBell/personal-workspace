@@ -1090,8 +1090,9 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
       throw new Error('响应缺少 choices[0].message.content');
     }finally{clearTimeout(timer);}
   }
+  // 全局唯一 ApiConfig 定义；get() 尊重设置中心的密钥掩码偏好（privacy.maskKey）
   window.ApiConfig={
-    get:function(){var c=load();return Object.assign({},c,{apiKey:mask(c.apiKey)});},
+    get:function(){var c=load(),hide=true;try{var s=JSON.parse(localStorage.getItem('pw_workspace_settings_v1')||'{}');hide=!s.privacy||s.privacy.maskKey!==false;}catch(e){}return Object.assign({},c,{apiKey:hide?mask(c.apiKey):c.apiKey});},
     raw:load,isReady:isReady,endpoint:endpoint,chat:chat
   };
 })();
@@ -6631,14 +6632,7 @@ window.WorkspaceKnowledge={
     localStorage.setItem(KEY,JSON.stringify(cfg));
     return cfg;
   }
-  function isReady(){
-    var c=load();
-    return !!(c.enabled&&c.baseUrl&&c.model&&(c.apiKey||c.provider==='ollama'));
-  }
-  function endpoint(){
-    var c=load(),base=String(c.baseUrl||'').replace(/\/+$/,'');
-    return base?base+'/chat/completions':'';
-  }
+  // isReady / endpoint / chat 由全局 ApiConfig 统一提供，避免两套实现漂移
   function toast(msg,err){
     var t=document.createElement('div');t.className='toast'+(err?' err':'');
     t.textContent=msg;$('set-toasts').appendChild(t);
@@ -6689,33 +6683,6 @@ window.WorkspaceKnowledge={
     var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();
     setTimeout(function(){URL.revokeObjectURL(a.href);},1000);
   }
-  async function chat(messages,opts){
-    var o=opts||{},c=o.config||load();
-    if(!c.enabled)throw new Error('API 已在设置中心停用');
-    var base=String(c.baseUrl||'').replace(/\/+$/,'');
-    if(!base||!c.model)throw new Error('请先在设置中心填写 Base URL 与模型 ID');
-    if(!c.apiKey&&c.provider!=='ollama')throw new Error('请先填写 API Key');
-    var ctl=new AbortController();
-    var timer=setTimeout(function(){ctl.abort();},(o.timeout||c.timeout||60)*1000);
-    try{
-      var res=await fetch(base+'/chat/completions',{
-        method:'POST',signal:ctl.signal,
-        headers:{'Content-Type':'application/json','Authorization':'Bearer '+(c.apiKey||'ollama')},
-        body:JSON.stringify({
-          model:o.model||c.model,
-          messages:messages,
-          temperature:o.temperature===undefined?c.temperature:o.temperature,
-          max_tokens:o.maxTokens||c.maxTokens,
-          stream:false
-        })
-      });
-      var txt=await res.text(),data={};
-      try{data=JSON.parse(txt);}catch(e){throw new Error('HTTP '+res.status+' 非 JSON 响应：'+txt.slice(0,200));}
-      if(!res.ok)throw new Error('HTTP '+res.status+' '+(data.error&&(data.error.message||data.error.type)||txt.slice(0,200)));
-      if(data.choices&&data.choices[0]&&data.choices[0].message)return data.choices[0].message.content||'';
-      throw new Error('响应缺少 choices[0].message.content');
-    }finally{clearTimeout(timer);}
-  }
 
   $('setProvider').onchange=function(){
     var p=PRESETS[this.value]||PRESETS.custom;
@@ -6730,11 +6697,11 @@ window.WorkspaceKnowledge={
   };
   $('setTest').onclick=async function(){
     var btn=$('setTest');btn.disabled=true;btn.textContent='测试中…';
-    showResult('正在连接 '+endpoint()+' …');
+    showResult('正在连接 '+ApiConfig.endpoint()+' …');
     try{
       var c=collect();
       var testTokens=Math.max(1024,Number(c.maxTokens)||0);
-      var reply=await chat([{role:'user',content:'请只回复 OK 两个字母。'}],{temperature:0,maxTokens:testTokens,config:c});
+      var reply=await ApiConfig.chat([{role:'user',content:'请只回复 OK 两个字母。'}],{temperature:0,maxTokens:testTokens,config:c});
       c.tested_at=now();save(c);fill();
       var answer=String(reply==null?'':reply).trim();
       showResult('✓ 连接成功\n模型：'+c.model+'\n输出预算：'+testTokens+' tokens\n回复：'+(answer||'（模型未返回正文）'),'ok');
@@ -6757,13 +6724,6 @@ window.WorkspaceKnowledge={
     toast('已导出配置（密钥已移除）');
   };
 
-  window.ApiConfig={
-    get:function(){var c=load(),mask=true;try{var s=JSON.parse(localStorage.getItem('pw_workspace_settings_v1')||'{}');mask=!s.privacy||s.privacy.maskKey!==false;}catch(e){}return Object.assign({},c,{apiKey:mask?maskKey(c.apiKey):c.apiKey});},
-    raw:function(){return load();},
-    isReady:isReady,
-    endpoint:endpoint,
-    chat:chat
-  };
   fill();
 })();
 </script>
