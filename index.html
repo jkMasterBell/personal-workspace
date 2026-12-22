@@ -6004,8 +6004,17 @@ function distilledSet(){
   return s;
 }
 function aiExtOf(d){
-  const m=String(d.title||d.source_file||'').match(/\.([a-z0-9]+)$/i);
-  return m?'.'+m[1].toLowerCase():'(其他)';
+  // 以归档源文件为准：标题常带版本号（如 V3.0 / v3.3），不能据此判断类型。
+  // 仅识别当前可总结的类型，其余统一归入「其他」，避免下拉出现 .0/.3 等伪扩展名。
+  var candidates=[String(d.source_file||''),String(d.title||'')];
+  for(var i=0;i<candidates.length;i++){
+    var s=candidates[i].trim().replace(/[?#].*$/,'').replace(/\\/g,'/');
+    var m=s.match(/\.([a-z0-9]{1,10})$/i);
+    if(!m)continue;
+    var ext='.'+m[1].toLowerCase();
+    if(TEXT_EXT.test(ext)||EXTRACT_EXT.test(ext))return ext;
+  }
+  return '(其他)';
 }
 function aiFiltered(){
   const q=$('aiSearch').value.trim().toLowerCase();
