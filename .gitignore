@@ -15,6 +15,8 @@ data/*/notes.json
 data/*/knowledge.json
 data/*/reports.json
 !data/.gitkeep
+data/*.bak
+data/*/*.bak
 
 # === 拖入的原始文件副本（本地资产，不入库）===
 files/
