@@ -6061,6 +6061,7 @@ const TEXT_EXT=/\.(md|markdown|txt|text|json|csv|xml|ya?ml|ini|log|html?|js|ts|c
 const EXTRACT_EXT=/\.(pdf|pptx|docx|xlsx)$/i; // 由本机 8081 /extract-text 抽取正文
 const AUTO_CHUNK_CHARS=2200; // 每段正文字符上限：控制输入 tokens 与单次 JSON 输出长度
 const AUTO_MAX_CHARS=17600;  // 单文档最多 8 段，防止超长文档耗时过长
+function abortError(msg){var e=new Error(msg||'已取消');e.name='AbortError';return e;}
 let autoPending=[];
 function splitAutoChunks(text,limit){
   var s=String(text||'').trim();
@@ -6127,7 +6128,7 @@ async function readDocText(doc,signal){
         return {text:'',reason:'文件为空'};
       }
       return {text:txt.slice(0,AUTO_MAX_CHARS),reason:'',truncated:txt.length>AUTO_MAX_CHARS};
-    }catch(e){return {text:'',reason:String(e.message||e)};}
+    }catch(e){if(signal&&signal.aborted)throw abortError('已取消');return {text:'',reason:String(e.message||e)};}
   }
   if(!EXTRACT_EXT.test(src))return {text:'',reason:'暂不支持的格式'};
   // PDF / PPTX / DOCX / XLSX：走本机桥接抽取正文
@@ -6140,7 +6141,7 @@ async function readDocText(doc,signal){
     var body=String(obj.text||'').trim();
     if(!body)return {text:'',reason:'未抽取到正文（可能是扫描件或纯图片）'};
     return {text:body.slice(0,AUTO_MAX_CHARS),reason:'',truncated:!!obj.truncated,meta:obj.meta};
-  }catch(e){return {text:'',reason:'需启动本机桥接服务（npm start）'};}
+  }catch(e){if(signal&&signal.aborted)throw abortError('已取消');return {text:'',reason:'需启动本机桥接服务（npm start）'};}
 }
 function autoPrompt(doc,text,prefs,part){
   var tone={engineering:'工程事实优先：结论、数值、根因、边界条件',concise:'极简要点：只保留可复用结论',teaching:'教学讲解：解释概念与适用场景'}[prefs.tone]||'工程事实优先';
@@ -6251,6 +6252,7 @@ async function autoDistill(){
       var got;
       try{got=await readDocText(d,signal);}
       catch(e){if(signal.aborted){cancelled=true;break;}skipped.push({title:d.title||d.id,reason:String(e.message||e)});continue;}
+      if(signal.aborted){cancelled=true;break;}
       if(!got.text){skipped.push({title:d.title||d.id,reason:got.reason});continue;}
       if(got.truncated)truncated.push(d.title||d.id);
       splitAutoChunks(got.text).forEach(function(ch){jobs.push({doc:d,text:ch.text,part:ch});});
