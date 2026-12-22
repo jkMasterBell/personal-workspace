@@ -6068,7 +6068,7 @@ async function openAIModal(){
 }
 /* ===== AI 沉淀：本地正文抽取与自动总结（Ollama / ApiConfig.chat） ===== */
 /* 文本归档直接 fetch；PDF/PPTX/DOCX/XLSX 由本机 8081 /extract-text 抽取正文，全程本地完成。 */
-const TEXT_EXT=/\.(md|markdown|txt|text|json|csv|xml|ya?ml|ini|log|html?|js|ts|css|sql)$/i;
+const TEXT_EXT=/\.(md|markdown|txt|text|log|json|jsonl|yaml|yml|toml|ini|cfg|conf|csv|jsx?|tsx?|py|java|c|h|cpp|hpp|cs|go|rs|php|rb|sh|bat|ps1|sql|html?|css|scss|less|xml|svg)$/i; // 与拖放导入侧 TEXT_EXT + lib/extract-text.js 保持一致
 const EXTRACT_EXT=/\.(pdf|pptx|docx|xlsx)$/i; // 由本机 8081 /extract-text 抽取正文
 const AUTO_CHUNK_CHARS=2200; // 每段正文字符上限：控制输入 tokens 与单次 JSON 输出长度
 const AUTO_MAX_CHARS=17600;  // 单文档最多 8 段，防止超长文档耗时过长
