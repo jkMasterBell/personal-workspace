@@ -170,7 +170,7 @@ npm start
 
 ## 附：P3 与 8081 桥接收尾（2026-12-22）
 
-- **8081 健康检查**：新增 `GET /api/health`，返回桥接 PID、运行时长、白名单根目录及 `files/`、`data/` 可访问性；无需 Origin 白名单，便于启动脚本与 `curl` 排障。
+- **健康检查（8080 / 8081）**：两个服务均新增 `GET /api/health`。8081 返回桥接 PID、运行时长、白名单根目录及 `files/`、`data/` 可访问性；8080 返回静态站 PID、运行时长并附带 `bridge_ok`（8081 在线探测）。无需 Origin 白名单，便于启动脚本与 `curl` 排障。
 - **回收站闭环**：`/fm/delete` 软删除到 `files/.trash/` 时同步记录原相对路径至 `.meta.json`；新增 `POST /fm/trash-list`、`/fm/trash-restore`（按原目录恢复，重名自动追加「_恢复」）、`/fm/trash-purge`（单条或 `all:true` 清空）。文件树工具栏新增「🗑 回收站」入口，可恢复、彻底删除与清空，删除按钮沿用透明底深红字框；兼容历史无元数据的 `<时间戳>_<原名>` 条目。
 - **AI 沉淀取消**：`ApiConfig.chat()` 支持 `AbortController`（区分用户取消与超时）；总结期间显示「停止总结」，可在正文抽取与分段总结任意阶段中止，关闭弹窗或按 Esc 也会自动取消，不产出半截预览。
 - **不持久化 API Key**：设置中心「隐私与安全」新增开关，启用后密钥仅存 `sessionStorage`（本次浏览器会话有效），`localStorage` 中清除明文；关闭开关或保存 AI 配置时自动迁移回 `localStorage`，导出脱敏策略不变。
