@@ -167,3 +167,11 @@ npm start
 - 所有增量均通过真实 Edge 回归与 1.1 全视图冒烟，`pageerror / console.error / 失败请求` 为 0；`schema_version` 仍 `1.0.0`，无数据迁移、无新增依赖。
 - 数据 JSON 写盘前保留 `<file>.bak`（由 `.gitignore` 忽略），如需回退直接复制回原文件名。
 - 本地 `用户手册.md` 仍由 `.git/info/exclude` 忽略。
+
+## 附：P3 与 8081 桥接收尾（2026-12-22）
+
+- **8081 健康检查**：新增 `GET /api/health`，返回桥接 PID、运行时长、白名单根目录及 `files/`、`data/` 可访问性；无需 Origin 白名单，便于启动脚本与 `curl` 排障。
+- **回收站闭环**：`/fm/delete` 软删除到 `files/.trash/` 时同步记录原相对路径至 `.meta.json`；新增 `POST /fm/trash-list`、`/fm/trash-restore`（按原目录恢复，重名自动追加「_恢复」）、`/fm/trash-purge`（单条或 `all:true` 清空）。文件树工具栏新增「🗑 回收站」入口，可恢复、彻底删除与清空，删除按钮沿用透明底深红字框；兼容历史无元数据的 `<时间戳>_<原名>` 条目。
+- **AI 沉淀取消**：`ApiConfig.chat()` 支持 `AbortController`（区分用户取消与超时）；总结期间显示「停止总结」，可在正文抽取与分段总结任意阶段中止，关闭弹窗或按 Esc 也会自动取消，不产出半截预览。
+- **不持久化 API Key**：设置中心「隐私与安全」新增开关，启用后密钥仅存 `sessionStorage`（本次浏览器会话有效），`localStorage` 中清除明文；关闭开关或保存 AI 配置时自动迁移回 `localStorage`，导出脱敏策略不变。
+- **P2 收尾对应提交**：`0b433e9` 原子写 + `.bak`、`03600a0` 增量文档、`5d9f9fa` ApiConfig 去重、`b05102f` 启动日志 UTF-8 无 BOM。

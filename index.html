@@ -1064,8 +1064,14 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 (function(){
   if(window.ApiConfig)return;
   var KEY='pw_api_config_v1';
+  var EKEY='pw_api_ephemeral_key_v1'; // 不持久化模式：密钥仅存 sessionStorage（浏览器会话有效）
   var DEFAULT={provider:'deepseek',baseUrl:'',apiKey:'',model:'',temperature:0.2,maxTokens:2048,timeout:60,enabled:true,updated_at:'',tested_at:''};
-  function load(){try{var raw=localStorage.getItem(KEY);if(!raw)return Object.assign({},DEFAULT);return Object.assign({},DEFAULT,JSON.parse(raw)||{});}catch(e){return Object.assign({},DEFAULT);}}
+  function load(){
+    var c=Object.assign({},DEFAULT);
+    try{var raw=localStorage.getItem(KEY);if(raw)Object.assign(c,JSON.parse(raw)||{});}catch(e){}
+    try{var ek=sessionStorage.getItem(EKEY);if(ek)c.apiKey=ek;}catch(e){}
+    return c;
+  }
   function mask(k){if(!k)return '';return k.length<=8?'••••':k.slice(0,4)+'••••'+k.slice(-4);}
   function isReady(){var c=load();return !!(c.enabled&&c.baseUrl&&c.model&&(c.apiKey||c.provider==='ollama'));}
   function endpoint(){var c=load(),b=String(c.baseUrl||'').replace(/\/+$/,'');return b?b+'/chat/completions':'';}
@@ -1077,6 +1083,12 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
     if(!c.apiKey&&c.provider!=='ollama')throw new Error('请先填写 API Key');
     var ctl=new AbortController();
     var timer=setTimeout(function(){ctl.abort();},(o.timeout||c.timeout||60)*1000);
+    function cancelled(){return !!(o.signal&&o.signal.aborted);}
+    function abortErr(){var e=new Error('已取消');e.name='AbortError';return e;}
+    if(o.signal){
+      if(cancelled())throw abortErr();
+      o.signal.addEventListener('abort',function(){ctl.abort();},{once:true});
+    }
     try{
       var res=await fetch(base+'/chat/completions',{
         method:'POST',signal:ctl.signal,
@@ -1088,6 +1100,10 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
       if(!res.ok)throw new Error('HTTP '+res.status+' '+(data.error&&(data.error.message||data.error.type)||txt.slice(0,200)));
       if(data.choices&&data.choices[0]&&data.choices[0].message)return data.choices[0].message.content||'';
       throw new Error('响应缺少 choices[0].message.content');
+    }catch(e){
+      if(cancelled())throw abortErr();
+      if(e&&e.name==='AbortError')throw new Error('请求超时，请调大超时时间或缩短输入');
+      throw e;
     }finally{clearTimeout(timer);}
   }
   // 全局唯一 ApiConfig 定义；get() 尊重设置中心的密钥掩码偏好（privacy.maskKey）
@@ -3500,6 +3516,8 @@ window.PwTaskBoard={
         <span class="ft-spacer"></span>
         <button class="btn btn-sm" id="ftNewFolder" title="在当前目录新建文件夹">＋ 新建文件夹</button>
         <button class="btn btn-sm" id="btnOrganize" title="按所属项目和分类整理 files/ 下的笔记源文件">按项目整理</button>
+        <button class="btn btn-sm" id="ftTrash" title="查看 files/.trash 回收站，可恢复或彻底删除">🗑 回收站</button>
+        <button class="btn btn-sm" id="ftTrashEmpty" title="清空回收站（不可恢复）" style="display:none">清空回收站</button>
         <button class="btn btn-sm" id="ftRefresh" title="刷新目录">↻ 刷新</button>
       </div>
       <div class="ft-head"><span>名称</span><span>大小</span><span>修改时间</span><span>操作</span></div>
@@ -3850,6 +3868,7 @@ function makeCard(r){
 /* ===== 文件树：浏览并管理 files/ 目录（走 8081 /fm/* 接口） ===== */
 let ftPath='';
 let ftCache={};
+let ftTrashOpen=false;
 async function ftCall(route,body){
   try{
     const resp=await fetch('http://127.0.0.1:8081'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
@@ -3876,9 +3895,19 @@ function ftLinkedNote(name){
     return sf===('files/'+(ftPath?ftPath+'/':'')+name)||sf.split('/').pop()===name;
   });
 }
+function ftSetNormalMode(){
+  ftTrashOpen=false;
+  if($('ftTrash'))$('ftTrash').textContent='🗑 回收站';
+  if($('ftTrashEmpty'))$('ftTrashEmpty').style.display='none';
+  if($('ftNewFolder'))$('ftNewFolder').style.display='';
+  if($('btnOrganize'))$('btnOrganize').style.display='';
+  if($('ftTip'))$('ftTip').textContent='文件副本存于工作台 files/ 目录；删除会移入 .trash 回收站，可恢复。点击文件用系统程序打开。';
+}
 async function renderFileTree(){
   const listEl=$('ftList'),crumb=$('ftCrumb');
   if(!listEl)return;
+  if(ftTrashOpen)return renderTrash();
+  ftSetNormalMode();
   const o=await ftCall('/fm/list',{path:ftPath});
   if(!o.ok){
     const box=document.createElement('div');box.className='ft-empty';
@@ -3951,6 +3980,61 @@ async function fmDelete(name,isDir){
   const o=await ftCall('/fm/delete',{path:ftJoin(ftPath,name)});
   if(o.ok){toast('已移入回收站');renderFileTree();}
   else toast('删除失败：'+(o.error||'未知错误'),'err');
+}
+/* ===== 回收站：查看 files/.trash、恢复原路径、彻底删除或清空 ===== */
+async function renderTrash(){
+  const listEl=$('ftList'),crumb=$('ftCrumb');
+  if($('ftTrash'))$('ftTrash').textContent='↩ 返回文件树';
+  if($('ftTrashEmpty'))$('ftTrashEmpty').style.display='';
+  if($('ftNewFolder'))$('ftNewFolder').style.display='none';
+  if($('btnOrganize'))$('btnOrganize').style.display='none';
+  if(crumb)crumb.textContent='files/.trash/';
+  if($('ftTip'))$('ftTip').textContent='回收站条目可恢复至原目录；彻底删除不可恢复。原位置重名时会自动追加「_恢复」后缀。';
+  const o=await ftCall('/fm/trash-list',{});
+  listEl.innerHTML='';
+  if(!o.ok){
+    const box=document.createElement('div');box.className='ft-empty';
+    box.appendChild(esc('读取回收站失败：'+(o.error||'未知错误')));
+    const btn=document.createElement('button');btn.className='ft-retry';btn.textContent='↻ 重试';
+    btn.onclick=()=>renderTrash();box.appendChild(btn);
+    listEl.appendChild(box);
+    return;
+  }
+  const entries=o.entries||[];
+  if(!entries.length){listEl.innerHTML='<div class="ft-empty">回收站为空</div>';return;}
+  entries.forEach(entry=>{
+    const row=document.createElement('div');row.className='ft-row';
+    const name=document.createElement('div');name.className='ft-name';
+    name.innerHTML='<span class="ft-ic">'+(entry.type==='dir'?'📁':'📄')+'</span><span class="ft-label"></span>';
+    name.querySelector('.ft-label').textContent=entry.orig_name||entry.name;
+    name.title=(entry.orig_path?('原路径：files/'+entry.orig_path+'\n'):'')+'删除时间：'+(entry.deleted_at||'—')+'\n回收站条目：'+entry.name;
+    row.appendChild(name);
+    const size=document.createElement('span');size.className='ft-size';size.textContent=entry.type==='dir'?'—':ftFormatSize(entry.size);row.appendChild(size);
+    const time=document.createElement('span');time.className='ft-time';time.textContent=ftFormatTime(entry.deleted_at||entry.mtime);row.appendChild(time);
+    const acts=document.createElement('div');acts.className='ft-acts';
+    const mkBtn=(label,fn,danger)=>{const b=document.createElement('button');b.textContent=label;if(danger)b.className='danger';b.onclick=(e)=>{e.stopPropagation();fn();};return b;};
+    acts.appendChild(mkBtn('恢复',()=>fmTrashRestore(entry.name,entry.orig_name||entry.name)));
+    acts.appendChild(mkBtn('彻底删除',()=>fmTrashPurge(entry.name,entry.orig_name||entry.name),true));
+    row.appendChild(acts);
+    listEl.appendChild(row);
+  });
+}
+async function fmTrashRestore(name,label){
+  const o=await ftCall('/fm/trash-restore',{name});
+  if(o.ok){toast('已恢复「'+(label||name)+'」到 '+(o.path?'files/'+o.path:'原目录'));renderTrash();}
+  else toast('恢复失败：'+(o.error||'未知错误'),'err');
+}
+async function fmTrashPurge(name,label){
+  if(!confirm('确定彻底删除「'+(label||name)+'」？\n此操作不可恢复。'))return;
+  const o=await ftCall('/fm/trash-purge',{name});
+  if(o.ok){toast('已彻底删除「'+(label||name)+'」');renderTrash();}
+  else toast('删除失败：'+(o.error||'未知错误'),'err');
+}
+async function fmTrashEmpty(){
+  if(!confirm('确定清空回收站？所有已删除文件将不可恢复。'))return;
+  const o=await ftCall('/fm/trash-purge',{all:true});
+  if(o.ok){toast('已清空回收站（'+(o.purged||[]).length+' 项）');renderTrash();}
+  else toast('清空失败：'+(o.error||'未知错误'),'err');
 }
 async function fmNewFolder(){
   const name=prompt('新文件夹名称：','新建文件夹');
@@ -4425,6 +4509,8 @@ function bind(){
   });
   if($('ftNewFolder'))$('ftNewFolder').onclick=fmNewFolder;
   if($('btnOrganize'))$('btnOrganize').onclick=organizeAll;
+  if($('ftTrash'))$('ftTrash').onclick=()=>{ftTrashOpen=!ftTrashOpen;renderFileTree();};
+  if($('ftTrashEmpty'))$('ftTrashEmpty').onclick=fmTrashEmpty;
   if($('ftRefresh'))$('ftRefresh').onclick=renderFileTree;
   bindBackdropClose($('orgModal'),()=>{});
   $('btnCancel').onclick=closeModal;
@@ -5582,6 +5668,7 @@ window.WorkspaceProjects={
     <div class="modal-foot">
       <span class="ai-count" id="aiCount">已选 0 条</span>
       <button type="button" class="btn" id="btnAICancel">关闭</button>
+      <button type="button" class="btn btn-del-solid" id="btnAIStop" style="display:none">停止总结</button>
       <button type="button" class="btn btn-primary" id="btnAIAuto">自动总结（Ollama）</button>
     </div>
   </div>
@@ -6025,12 +6112,12 @@ function textSourceUrl(src){
   if(!rel)return '';
   return '/files/'+rel.split('/').map(function(x){return encodeURIComponent(x);}).join('/');
 }
-async function readDocText(doc){
+async function readDocText(doc,signal){
   var src=String(doc.source_file||''),rel=filesRelPath(src);
   if(!rel)return {text:'',reason:'路径不可读取'};
   if(TEXT_EXT.test(src)){
     try{
-      var res=await fetch(textSourceUrl(src),{cache:'no-store'});
+      var res=await fetch(textSourceUrl(src),{cache:'no-store',signal:signal});
       if(!res.ok)return {text:'',reason:'HTTP '+res.status};
       var txt=String(await res.text()||'').replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trim();
       if(!txt){
@@ -6046,7 +6133,7 @@ async function readDocText(doc){
   // PDF / PPTX / DOCX / XLSX：走本机桥接抽取正文
   try{
     var url=(window.PW_BRIDGE_URL||'http://127.0.0.1:8081')+'/extract-text';
-    var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+    var r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},signal:signal,
       body:JSON.stringify({path:rel,maxChars:AUTO_MAX_CHARS})});
     var obj=await r.json().catch(function(){return {};});
     if(!r.ok||!obj.ok)return {text:'',reason:obj.error||('正文抽取失败 HTTP '+r.status)};
@@ -6138,62 +6225,79 @@ function renderAutoPreview(results,skipped,truncated){
   $('aiPreviewModal').classList.add('open');
 }
 function closeAutoPreview(){$('aiPreviewModal').classList.remove('open');autoPending=[];}
+var autoAbort=null;
+function cancelAutoDistill(){
+  if(autoAbort&&!autoAbort.signal.aborted)autoAbort.abort();
+}
 async function autoDistill(){
   if(!window.ApiConfig||!ApiConfig.isReady()){toast('请先到设置中心配置并启用 AI 接口（Ollama）','err');return;}
   var docs=aiSelectedDocs();
   if(!docs.length){toast('请先勾选归档条目','err');return;}
   var prefs=distillPrefs();
   if(docs.length>prefs.maxFiles){toast('单次最多 '+prefs.maxFiles+' 个文件，已取前 '+prefs.maxFiles+' 个');docs=docs.slice(0,prefs.maxFiles);}
-  var btn=$('btnAIAuto'),old=btn.textContent;btn.disabled=true;btn.textContent='读取正文中…';
-  var done=distilledSet(),skipped=[],jobs=[],truncated=[];
+  var btn=$('btnAIAuto'),stop=$('btnAIStop'),old=btn.textContent;
+  autoAbort=new AbortController();
+  var signal=autoAbort.signal;
+  btn.disabled=true;stop.style.display='';btn.textContent='读取正文中…';
+  var done=distilledSet(),skipped=[],jobs=[],truncated=[],cancelled=false;
+  function restoreBtn(){btn.disabled=false;btn.textContent=old;stop.style.display='none';autoAbort=null;}
   try{
     for(var i=0;i<docs.length;i++){
+      if(signal.aborted){cancelled=true;break;}
       var d=docs[i];
       if(prefs.dedupe&&(done.has(d.id)||jobs.some(function(x){return x.doc.id===d.id;}))){
         skipped.push({title:d.title||d.id,reason:'已沉淀或重复'});continue;
       }
-      var got=await readDocText(d);
+      var got;
+      try{got=await readDocText(d,signal);}
+      catch(e){if(signal.aborted){cancelled=true;break;}skipped.push({title:d.title||d.id,reason:String(e.message||e)});continue;}
       if(!got.text){skipped.push({title:d.title||d.id,reason:got.reason});continue;}
       if(got.truncated)truncated.push(d.title||d.id);
       splitAutoChunks(got.text).forEach(function(ch){jobs.push({doc:d,text:ch.text,part:ch});});
+      btn.textContent='读取正文中 '+Math.min(i+1,docs.length)+'/'+docs.length+'…';
     }
-  }finally{btn.disabled=false;btn.textContent=old;}
-  if(!jobs.length){toast('未取得可总结正文：'+skipped.map(function(x){return x.title+'（'+x.reason+'）';}).join('；'),'err');return;}
-  btn.disabled=true;btn.textContent='总结中 0/'+jobs.length+' 段…';
-  var cfg=ApiConfig.raw(),results=[],failures=[],idx=0,finished=0;
-  async function worker(){
-    while(idx<jobs.length){
-      var cur=jobs[idx++],label=(cur.doc.title||cur.doc.id)+(cur.part.n>1?'（第'+cur.part.i+'/'+cur.part.n+'段）':'');
-      var budget=Math.max(6144,Number(cfg.maxTokens)||0),to=Math.max(300,Number(cfg.timeout)||0);
-      var arr=[],err=null;
-      for(var attempt=0;attempt<2;attempt++){
-        try{
-          var reply=await ApiConfig.chat(autoPrompt(cur.doc,cur.text,prefs,cur.part),{
-            temperature:0.2,maxTokens:budget,timeout:to
-          });
-          arr=parseAutoJSON(reply);
-          if(arr.length){err=null;break;}
-          err=new Error('模型返回空结果');
-        }catch(e){err=e;}
-        budget=Math.min(8192,Math.round(budget*1.5));
+    if(cancelled)return;
+    if(!jobs.length){toast('未取得可总结正文：'+skipped.map(function(x){return x.title+'（'+x.reason+'）';}).join('；'),'err');return;}
+    btn.textContent='总结中 0/'+jobs.length+' 段…';
+    var cfg=ApiConfig.raw(),results=[],failures=[],idx=0,finished=0;
+    async function worker(){
+      while(idx<jobs.length&&!signal.aborted){
+        var cur=jobs[idx++],label=(cur.doc.title||cur.doc.id)+(cur.part.n>1?'（第'+cur.part.i+'/'+cur.part.n+'段）':'');
+        var budget=Math.max(6144,Number(cfg.maxTokens)||0),to=Math.max(300,Number(cfg.timeout)||0);
+        var arr=[],err=null,aborted=false;
+        for(var attempt=0;attempt<2;attempt++){
+          if(signal.aborted){aborted=true;break;}
+          try{
+            var reply=await ApiConfig.chat(autoPrompt(cur.doc,cur.text,prefs,cur.part),{
+              temperature:0.2,maxTokens:budget,timeout:to,signal:signal
+            });
+            arr=parseAutoJSON(reply);
+            if(arr.length){err=null;break;}
+            err=new Error('模型返回空结果');
+          }catch(e){
+            if(signal.aborted||(e&&e.name==='AbortError')){aborted=true;break;}
+            err=e;
+          }
+          budget=Math.min(8192,Math.round(budget*1.5));
+        }
+        if(aborted)return;
+        arr.forEach(function(o){
+          var entry=normalizeAutoEntry(o,cur.doc,prefs,results.length);
+          if(cur.part.n>1){entry.title=entry.title+'（第'+cur.part.i+'/'+cur.part.n+'段）';entry._chunk=cur.part.i+'/'+cur.part.n;}
+          results.push(entry);
+        });
+        if(err&&!arr.length)failures.push({title:label,reason:String(err.message||err)});
+        finished++;btn.textContent='总结中 '+finished+'/'+jobs.length+' 段…';
       }
-      arr.forEach(function(o){
-        var entry=normalizeAutoEntry(o,cur.doc,prefs,results.length);
-        if(cur.part.n>1){entry.title=entry.title+'（第'+cur.part.i+'/'+cur.part.n+'段）';entry._chunk=cur.part.i+'/'+cur.part.n;}
-        results.push(entry);
-      });
-      if(err&&!arr.length)failures.push({title:label,reason:String(err.message||err)});
-      finished++;btn.textContent='总结中 '+finished+'/'+jobs.length+' 段…';
     }
-  }
-  // 本地 Ollama 串行处理，避免多段并发排队与思考 token 挤占
-  var conc=cfg.provider==='ollama'?1:Math.min(prefs.concurrency,jobs.length);
-  try{
+    // 本地 Ollama 串行处理，避免多段并发排队与思考 token 挤占
+    var conc=cfg.provider==='ollama'?1:Math.min(prefs.concurrency,jobs.length);
     await Promise.all(Array.from({length:conc},function(){return worker();}));
-  }finally{btn.disabled=false;btn.textContent=old;}
-  failures.forEach(function(f){skipped.push(f);});
-  if(!results.length){toast('未生成可用条目：'+failures.map(function(f){return f.title+'（'+f.reason+'）';}).join('；'),'err');return;}
-  renderAutoPreview(results,skipped,truncated);
+    if(signal.aborted){cancelled=true;return;}
+    failures.forEach(function(f){skipped.push(f);});
+    if(!results.length){toast('未生成可用条目：'+failures.map(function(f){return f.title+'（'+f.reason+'）';}).join('；'),'err');return;}
+    renderAutoPreview(results,skipped,truncated);
+  }finally{restoreBtn();if(cancelled)toast('已取消 AI 总结');}
 }
 async function importAutoResults(){
   var picked=[].slice.call($('aiPreviewList').querySelectorAll('input[type="checkbox"]'))
@@ -6277,10 +6381,12 @@ function bind(){
     try{localStorage.setItem(KB_VIEW_KEY,kbView);}catch(e){}
     applyKbView();
   });
+  function closeAIModal(){cancelAutoDistill();$('aiModal').classList.remove('open');}
   $('btnAI').onclick=openAIModal;
-  $('btnAICancel').onclick=()=>$('aiModal').classList.remove('open');
-  $('btnAIClose').onclick=()=>$('aiModal').classList.remove('open');
-  bindBackdropClose($('aiModal'),()=>$('aiModal').classList.remove('open'));
+  $('btnAICancel').onclick=closeAIModal;
+  $('btnAIClose').onclick=closeAIModal;
+  $('btnAIStop').onclick=cancelAutoDistill;
+  bindBackdropClose($('aiModal'),closeAIModal);
   $('aiProject').onchange=renderAIList;
   $('aiExt').onchange=renderAIList;
   $('aiSearch').oninput=renderAIList;
@@ -6308,7 +6414,7 @@ function bind(){
   bindBackdropClose($('importModal'),()=>$('importModal').classList.remove('open'));
   document.addEventListener('keydown',e=>{
     if(root.hidden)return;
-    if(e.key==='Escape'){closeModal();$('importModal').classList.remove('open');$('aiModal').classList.remove('open');}
+    if(e.key==='Escape'){closeModal();$('importModal').classList.remove('open');closeAIModal();}
     if(e.key==='/'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){e.preventDefault();$('search').focus();}
   });
 }
@@ -6573,7 +6679,8 @@ window.WorkspaceKnowledge={
           <label class="set-checkline"><input type="checkbox" id="cfgMaskKey" checked> ApiConfig.get() 返回脱敏密钥</label>
           <label class="set-checkline"><input type="checkbox" id="cfgConfirmDelete" checked> 删除条目 / 恢复默认前二次确认</label>
           <label class="set-checkline"><input type="checkbox" id="cfgExportMask" checked> 导出配置时移除 API Key</label>
-          <div class="set-note"><b>提醒：</b>localStorage 中的 API Key 是明文，同源脚本可读。公共电脑上请不要保存生产密钥，离开前使用「AI 服务 → 清除密钥」。</div>
+          <label class="set-checkline"><input type="checkbox" id="cfgNoPersistKey"> 不持久化 API Key（仅本次浏览器会话有效，关闭浏览器后需重新填写）</label>
+          <div class="set-note"><b>提醒：</b>默认 localStorage 中的 API Key 是明文，同源脚本可读。公共电脑上请开启「不持久化 API Key」，或离开前使用「AI 服务 → 清除密钥」。</div>
         </div>
       </section>
 
@@ -6608,6 +6715,7 @@ window.WorkspaceKnowledge={
   var root=document.getElementById('em-set');
   if(!root)return;
   var KEY='pw_api_config_v1';
+  var EKEY='pw_api_ephemeral_key_v1';
   var PRESETS={
     deepseek:{base:'https://api.deepseek.com/v1',model:'deepseek-chat'},
     openai:{base:'https://api.openai.com/v1',model:'gpt-4o-mini'},
@@ -6620,16 +6728,32 @@ window.WorkspaceKnowledge={
   function $(id){return root.querySelector('#'+id);}
   function now(){return new Date().toISOString();}
   function maskKey(k){if(!k)return '';return k.length<=8?'••••':k.slice(0,4)+'••••'+k.slice(-4);}
+  function ephemeralEnabled(){
+    try{var s=JSON.parse(localStorage.getItem('pw_workspace_settings_v1')||'{}');return !!(s.privacy&&s.privacy.noPersistKey);}catch(e){return false;}
+  }
   function load(){
+    var c=Object.assign({},DEFAULT);
     try{
       var raw=localStorage.getItem(KEY);
-      if(!raw)return Object.assign({},DEFAULT);
-      return Object.assign({},DEFAULT,JSON.parse(raw));
-    }catch(e){return Object.assign({},DEFAULT);}
+      if(raw)Object.assign(c,JSON.parse(raw)||{});
+    }catch(e){}
+    try{var ek=sessionStorage.getItem(EKEY);if(ek)c.apiKey=ek;}catch(e){}
+    return c;
   }
   function save(cfg){
     cfg.updated_at=now();
-    localStorage.setItem(KEY,JSON.stringify(cfg));
+    var toStore=Object.assign({},cfg);
+    var key=String(toStore.apiKey||'');
+    if(ephemeralEnabled()){
+      try{
+        if(key)sessionStorage.setItem(EKEY,key);
+        else sessionStorage.removeItem(EKEY);
+      }catch(e){}
+      toStore.apiKey='';
+    }else{
+      try{sessionStorage.removeItem(EKEY);}catch(e){}
+    }
+    localStorage.setItem(KEY,JSON.stringify(toStore));
     return cfg;
   }
   // isReady / endpoint / chat 由全局 ApiConfig 统一提供，避免两套实现漂移
@@ -6660,7 +6784,9 @@ window.WorkspaceKnowledge={
     var ok=!!(c.enabled&&c.baseUrl&&c.model&&(c.apiKey||c.provider==='ollama'));
     var cls=ok?'ok':(c.enabled?'':'off');
     var label=ok?'已配置 · 可调用':(c.enabled?'未配置完整':'已停用');
-    $('setStatus').innerHTML='<span class="set-status '+cls+'"><span class="dot"></span>'+label+' · '+maskKey(c.apiKey)+'</span>';
+    var ek='';try{ek=sessionStorage.getItem(EKEY)||'';}catch(e){}
+    var sessionTag=ek?' · 仅本次会话':'';
+    $('setStatus').innerHTML='<span class="set-status '+cls+'"><span class="dot"></span>'+label+' · '+maskKey(c.apiKey)+sessionTag+'</span>';
   }
   function collect(){
     return {
@@ -6713,6 +6839,7 @@ window.WorkspaceKnowledge={
   };
   $('setClear').onclick=function(){
     var c=load(),had=!!c.apiKey;
+    try{sessionStorage.removeItem(EKEY);}catch(e){}
     c.apiKey='';save(c);$('setKey').value='';fill();
     showResult(had?'密钥已清除。其他配置保留。':'当前没有保存密钥。');
     toast(had?'密钥已清除':'当前没有保存密钥');
@@ -6724,6 +6851,7 @@ window.WorkspaceKnowledge={
     toast('已导出配置（密钥已移除）');
   };
 
+  document.addEventListener('pw:api-config-changed',fill);
   fill();
 })();
 </script>
@@ -6740,7 +6868,7 @@ window.WorkspaceKnowledge={
     sync:{auto:false,interval:30,conflict:'ask',backups:3,onStart:true,dataPath:'data'},
     search:{minChars:1,maxResults:100,sort:'relevance',engine:'bigram',fuzzy:true,highlight:true},
     module:{taskView:'table',projView:'board',noteCategory:'',kbType:'概念',remind:15},
-    privacy:{maskKey:true,confirmDelete:true,exportMask:true},
+    privacy:{maskKey:true,confirmDelete:true,exportMask:true,noPersistKey:false},
     updated_at:''
   };
   function $(id){return root.querySelector('#'+id);}
@@ -6759,7 +6887,27 @@ window.WorkspaceKnowledge={
     }catch(e){}
     return p;
   }
-  function save(p){p.updated_at=now();localStorage.setItem(PKEY,JSON.stringify(p));apply(p);return p;}
+  // 切换「不持久化 API Key」时即时迁移密钥存放位置：localStorage <-> sessionStorage
+  function syncKeyPersistence(on){
+    try{
+      var raw=localStorage.getItem('pw_api_config_v1');
+      var c=raw?JSON.parse(raw):{};
+      var ek=sessionStorage.getItem('pw_api_ephemeral_key_v1')||'';
+      if(on){
+        if(c.apiKey){
+          if(!ek)sessionStorage.setItem('pw_api_ephemeral_key_v1',c.apiKey);
+          delete c.apiKey;
+          localStorage.setItem('pw_api_config_v1',JSON.stringify(c));
+        }
+      }else if(ek){
+        c.apiKey=ek;
+        localStorage.setItem('pw_api_config_v1',JSON.stringify(c));
+        sessionStorage.removeItem('pw_api_ephemeral_key_v1');
+      }
+      document.dispatchEvent(new CustomEvent('pw:api-config-changed'));
+    }catch(e){}
+  }
+  function save(p){p.updated_at=now();localStorage.setItem(PKEY,JSON.stringify(p));syncKeyPersistence(!!(p.privacy&&p.privacy.noPersistKey));apply(p);return p;}
   function apply(p){
     if(window.ThemeCtl&&ThemeCtl.get()!==p.general.theme)ThemeCtl.set(p.general.theme);
     document.documentElement.setAttribute('data-density',p.general.density||'comfortable');
@@ -6815,7 +6963,7 @@ window.WorkspaceKnowledge={
     setVal('cfgTaskView',p.module.taskView);setVal('cfgProjView',p.module.projView);
     setVal('cfgNoteCategory',p.module.noteCategory);setVal('cfgKbType',p.module.kbType);
     setVal('cfgRemind',p.module.remind);
-    setChk('cfgMaskKey',p.privacy.maskKey);setChk('cfgConfirmDelete',p.privacy.confirmDelete);setChk('cfgExportMask',p.privacy.exportMask);
+    setChk('cfgMaskKey',p.privacy.maskKey);setChk('cfgConfirmDelete',p.privacy.confirmDelete);setChk('cfgExportMask',p.privacy.exportMask);setChk('cfgNoPersistKey',p.privacy.noPersistKey);
     $('cfgDiskStatus').textContent='IndexedDB 管理（workspace_dir）';
     syncBrandPreview();
     updateAbout(p);apply(p);
@@ -6828,7 +6976,7 @@ window.WorkspaceKnowledge={
     p.sync={auto:chk('cfgSyncAuto'),interval:num('cfgSyncInterval',30),conflict:val('cfgSyncConflict'),backups:num('cfgSyncBackups',3),onStart:val('cfgSyncOnStart')==='1',dataPath:val('cfgDataPath').trim()||DEFAULT.sync.dataPath};
     p.search={minChars:num('cfgSearchMin',1),maxResults:num('cfgSearchMax',100),sort:val('cfgSearchSort'),engine:val('cfgSearchEngine'),fuzzy:chk('cfgSearchFuzzy'),highlight:chk('cfgSearchHighlight')};
     p.module={taskView:val('cfgTaskView'),projView:val('cfgProjView'),noteCategory:val('cfgNoteCategory').trim(),kbType:val('cfgKbType'),remind:num('cfgRemind',15)};
-    p.privacy={maskKey:chk('cfgMaskKey'),confirmDelete:chk('cfgConfirmDelete'),exportMask:chk('cfgExportMask')};
+    p.privacy={maskKey:chk('cfgMaskKey'),confirmDelete:chk('cfgConfirmDelete'),exportMask:chk('cfgExportMask'),noPersistKey:chk('cfgNoPersistKey')};
     return p;
   }
   function ask(msg){
@@ -7186,7 +7334,10 @@ window.WorkspaceKnowledge={
 .ft-row:hover .ft-acts{opacity:1}
 .ft-acts button{border:1px solid var(--line);background:var(--panel);color:var(--txt-2);font-size:11px;padding:2px 7px;border-radius:6px;cursor:pointer;white-space:nowrap}
 .ft-acts button:hover{border-color:var(--accent);color:var(--accent)}
-.ft-acts button.danger:hover{border-color:var(--red);color:var(--red)}
+.ft-acts button.danger{color:#d04444;border-color:#d04444;background:transparent}
+.ft-acts button.danger:hover{color:#b83838;border-color:#b83838;background:transparent}
+.ft-bar .btn.is-danger{color:#d04444;border-color:#d04444;background:transparent}
+.ft-bar .btn.is-danger:hover{color:#b83838;border-color:#b83838;background:transparent}
 .ft-empty{padding:40px 14px;text-align:center;color:var(--txt-3);font-size:12px}
 .ft-retry{margin-top:12px;padding:5px 14px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--txt-2);font-size:12px;cursor:pointer}
 .ft-retry:hover{color:var(--accent);border-color:var(--accent)}
