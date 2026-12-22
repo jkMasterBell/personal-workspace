@@ -6005,14 +6005,16 @@ function distilledSet(){
 }
 function aiExtOf(d){
   // 以归档源文件为准：标题常带版本号（如 V3.0 / v3.3），不能据此判断类型。
-  // 仅识别当前可总结的类型，其余统一归入「其他」，避免下拉出现 .0/.3 等伪扩展名。
-  var candidates=[String(d.source_file||''),String(d.title||'')];
+  // 列出所有真实扩展名（含暂不支持总结的格式）；纯数字尾部视为版本号，不算扩展名。
+  // 仅在无源文件时回退标题，避免标题版本号盖过真实类型。
+  var src=String(d.source_file||'').trim().replace(/[?#].*$/,'').replace(/\\/g,'/');
+  var candidates=src?[src]:[String(d.title||'').trim().replace(/[?#].*$/,'')];
   for(var i=0;i<candidates.length;i++){
-    var s=candidates[i].trim().replace(/[?#].*$/,'').replace(/\\/g,'/');
-    var m=s.match(/\.([a-z0-9]{1,10})$/i);
+    var m=candidates[i].match(/\.([a-z0-9]{1,10})$/i);
     if(!m)continue;
-    var ext='.'+m[1].toLowerCase();
-    if(TEXT_EXT.test(ext)||EXTRACT_EXT.test(ext))return ext;
+    var ext=m[1].toLowerCase();
+    if(/^\d+$/.test(ext))continue;
+    return '.'+ext;
   }
   return '(其他)';
 }
