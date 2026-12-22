@@ -14,11 +14,21 @@ function Write-Log {
     param([string]$Level, [string]$Message)
     $line = '[{0}] [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
     Write-Output $line
-    try {
-        Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8 -ErrorAction Stop
-    } catch {
-        Write-Output ("[WARN] 无法写入日志文件: " + $_.Exception.Message)
+    # 用 UTF-8 无 BOM 追加：避免 PowerShell 5.1 的 Add-Content -Encoding UTF8
+    # 每次写入 BOM 造成中文乱码；文件被占用时短重试，失败仅提示不中断启动。
+    $text = $line + [Environment]::NewLine
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $lastErr = ''
+    for ($i = 0; $i -lt 3; $i++) {
+        try {
+            [System.IO.File]::AppendAllText($logFile, $text, $utf8NoBom)
+            return
+        } catch {
+            $lastErr = $_.Exception.Message
+            Start-Sleep -Milliseconds 100
+        }
     }
+    Write-Output ("[WARN] 无法写入日志文件: " + $lastErr)
 }
 
 function Test-Port {
