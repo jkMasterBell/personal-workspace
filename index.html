@@ -2530,6 +2530,22 @@ button{cursor:pointer}
 .chart-box svg{display:block;width:100%;height:auto;overflow:visible}
 .chart-hit{cursor:pointer;transition:opacity .14s}
 .chart-hit:hover{opacity:.72}
+/* 状态分布：环图 + 对齐图例（数量/占比右对齐，支持选中高亮） */
+.st-split{display:flex;align-items:center;gap:16px;min-height:138px}
+.st-ring{position:relative;width:96px;height:96px;flex:0 0 96px}
+.st-ring svg{width:96px;height:96px;display:block;overflow:visible}
+.st-ring-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
+.st-ring-center b{font-size:23px;font-weight:800;line-height:1;letter-spacing:-.5px;color:var(--txt);font-variant-numeric:tabular-nums}
+.st-ring-center span{font-size:10px;color:var(--txt-3);margin-top:4px}
+.st-legend{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.st-lg-row{display:flex;align-items:center;gap:8px;padding:5px 7px;border-radius:7px;cursor:pointer;transition:background .14s,opacity .14s;user-select:none}
+.st-lg-row:hover{background:rgba(var(--ovr),.06)}
+.st-lg-row.on{background:rgba(var(--ovr),.09);box-shadow:inset 0 0 0 1px var(--line)}
+.st-lg-row.zero{opacity:.5}
+.st-lg-dot{display:block;width:9px;height:9px;border-radius:3px;flex:0 0 9px}
+.st-lg-name{flex:1;min-width:0;font-size:12px;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st-lg-num{width:28px;text-align:right;font-size:13px;font-weight:750;color:var(--txt);font-variant-numeric:tabular-nums}
+.st-lg-pct{width:36px;text-align:right;font-size:11px;color:var(--txt-3);font-variant-numeric:tabular-nums}
 .charts-empty{grid-column:1/-1;text-align:center;color:var(--txt-3);font-size:11px;padding:26px}
 
 .chips{display:flex;gap:6px;flex-wrap:wrap;min-height:0;margin-bottom:12px}
@@ -2703,6 +2719,14 @@ button{cursor:pointer}
 @media(max-width:900px){
   .charts{grid-template-columns:1fr}
   .chart-box+.chart-box{border-left:none;border-top:1px solid var(--line)}
+  .st-split{gap:8px!important}
+  .st-ring{width:72px!important;height:72px!important;flex-basis:72px!important}
+  .st-ring svg{width:72px!important;height:72px!important}
+  .st-ring-center b{font-size:18px!important}
+  .st-lg-row{padding:4px 3px!important;gap:4px!important}
+  .st-lg-dot{width:7px!important;height:7px!important;flex-basis:7px!important}
+  .st-lg-num{width:18px!important;font-size:12px!important}
+  .st-lg-pct{width:26px!important;font-size:10px!important}
 }
 @media(max-width:720px){
   .topbar{padding:10px 14px;gap:10px}
@@ -3027,43 +3051,54 @@ function toggleDue(k){
   filters.dueDay=filters.dueDay===k?'':k;render();
 }
 
-/* 状态分布环形图：读 status，点击分段或图例反向筛选 */
+/* 状态分布环形图：读 status，点击分段或图例反向筛选；图例按名称/数量/占比三列对齐 */
 function renderStatusChart(){
   var box=$('chartStatus');box.textContent='';
   var total=records.length;
-  if(!total){$('statusSub').textContent='暂无任务';return;}
+  if(!total){$('statusSub').textContent='暂无任务';box.innerHTML='<div class="charts-empty">暂无任务</div>';return;}
   var counts=STATUS.map(function(s){
     return {key:s.key,label:s.label,n:records.filter(function(r){return r.status===s.key;}).length};
   });
-  var cx=54,cy=58,R=38,C=2*Math.PI*R;
-  var svg=svgEl('svg',{viewBox:'0 0 320 116'});
-  svg.appendChild(svgEl('circle',{cx:cx,cy:cy,r:R,fill:'none',stroke:'rgba(var(--ovr),.07)','stroke-width':12}));
+  var cx=50,cy=50,R=42,C=2*Math.PI*R;
+  var svg=svgEl('svg',{viewBox:'0 0 100 100'});
+  svg.appendChild(svgEl('circle',{cx:cx,cy:cy,r:R,fill:'none',stroke:'rgba(var(--ovr),.08)','stroke-width':10}));
   var acc=0;
   counts.forEach(function(s){
     if(!s.n)return;
     var len=C*s.n/total;
     var c=svgEl('circle',{
-      cx:cx,cy:cy,r:R,fill:'none',stroke:ST_COLOR[s.key],'stroke-width':12,
-      'stroke-dasharray':Math.max(.5,len-1.5)+' '+(C-len+1.5),
-      'stroke-dashoffset':-acc,transform:'rotate(-90 '+cx+' '+cy+')'
+      cx:cx,cy:cy,r:R,fill:'none',stroke:ST_COLOR[s.key],'stroke-width':10,
+      'stroke-dasharray':Math.max(.5,len-1.6)+' '+(C-len+1.6),
+      'stroke-dashoffset':-acc,transform:'rotate(-90 '+cx+' '+cy+')',
+      opacity:(filters.status&&filters.status!==s.key)?'.3':'1'
     });
     (function(key){clickable(c,function(){toggleStatus(key);});})(s.key);
-    var tt=svgEl('title');tt.textContent=s.label+' '+s.n+' 项';c.appendChild(tt);
+    var tt=svgEl('title');tt.textContent=s.label+' '+s.n+' 项（'+Math.round(s.n/total*100)+'%）';c.appendChild(tt);
     svg.appendChild(c);acc+=len;
   });
-  svg.appendChild(svgText(cx,cy+3,String(total),{'text-anchor':'middle','font-size':'21','font-weight':'700',fill:'var(--txt)'}));
-  svg.appendChild(svgText(cx,cy+18,'任务',{'text-anchor':'middle','font-size':'10',fill:'var(--txt-3)'}));
-  counts.forEach(function(s,i){
-    var y=26+i*24;
-    var d=svgEl('circle',{cx:130,cy:y-4,r:4,fill:ST_COLOR[s.key]});
-    (function(key){clickable(d,function(){toggleStatus(key);});})(s.key);
-    svg.appendChild(d);
-    var t=svgText(144,y,s.label+'  '+s.n+'  '+Math.round(s.n/total*100)+'%',{'font-size':'11.5',fill:'var(--txt-2)'});
-    (function(key){clickable(t,function(){toggleStatus(key);});})(s.key);
-    svg.appendChild(t);
+  var split=document.createElement('div');split.className='st-split';
+  var ring=document.createElement('div');ring.className='st-ring';ring.appendChild(svg);
+  var center=document.createElement('div');center.className='st-ring-center';
+  var big=document.createElement('b');big.textContent=String(total);center.appendChild(big);
+  var cap=document.createElement('span');cap.textContent='任务';center.appendChild(cap);
+  ring.appendChild(center);split.appendChild(ring);
+  var legend=document.createElement('div');legend.className='st-legend';
+  counts.forEach(function(s){
+    var row=document.createElement('div');
+    row.className='st-lg-row'+(filters.status===s.key?' on':'')+(s.n?'':' zero');
+    row.title='点击筛选'+s.label;
+    (function(key){row.addEventListener('click',function(){toggleStatus(key);});})(s.key);
+    var dot=document.createElement('i');dot.className='st-lg-dot';dot.style.background=ST_COLOR[s.key];
+    var name=document.createElement('span');name.className='st-lg-name';name.textContent=s.label;
+    var num=document.createElement('span');num.className='st-lg-num';num.textContent=String(s.n);
+    var pct=document.createElement('span');pct.className='st-lg-pct';pct.textContent=Math.round(s.n/total*100)+'%';
+    row.appendChild(dot);row.appendChild(name);row.appendChild(num);row.appendChild(pct);
+    legend.appendChild(row);
   });
-  box.appendChild(svg);
-  $('statusSub').textContent='完成率 '+Math.round(counts[3].n/total*100)+'% · 点图例筛选';
+  split.appendChild(legend);box.appendChild(split);
+  var done=counts[3].n,rate=Math.round(done/total*100);
+  var active=filters.status?(STATUS.find(function(s){return s.key===filters.status;})||{}).label:'';
+  $('statusSub').textContent=active?('已筛选：'+active+' · 点图例取消'):('完成率 '+rate+'% · 已完成 '+done+'/'+total);
 }
 
 /* 优先级负载条：读 priority，条长按最大值归一，P0 置顶 */
