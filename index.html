@@ -6019,14 +6019,18 @@ function aiExtOf(d){
   return '(其他)';
 }
 function aiProjectLabel(d){
-  return (window.PwSync&&PwSync.projectLabel&&d.project)?PwSync.projectLabel(d.project):(d.project||'');
+  return (window.PwSync&&PwSync.projectLabel)?PwSync.projectLabel(d.project):(d.project||'未归属');
 }
 function aiFiltered(){
   const q=$('aiSearch').value.trim().toLowerCase();
   const p=$('aiProject').value,e=$('aiExt').value,only=$('aiUndistilled').checked;
   const done=distilledSet();
   return aiDocs.filter(d=>{
-    if(p&&(window.PwSync?PwSync.canonicalProject(d.project):(d.project||''))!==p)return false;
+    if(p){
+      const canon=window.PwSync?PwSync.canonicalProject(d.project):(d.project||'');
+      if(p==='__unassigned__'){if(canon)return false;}
+      else if(canon!==p)return false;
+    }
     if(e&&aiExtOf(d)!==e)return false;
     if(q&&!String(d.title||'').toLowerCase().includes(q))return false;
     if(only&&done.has(d.id))return false;
@@ -6070,6 +6074,7 @@ async function openAIModal(){
   ((window.PwSync&&PwSync.projectOptions)?PwSync.projectOptions(aiDocs):[]).forEach(function(x){
     const o=document.createElement('option');o.value=x.value;o.textContent=x.label;sel.appendChild(o);
   });
+  const un=document.createElement('option');un.value='__unassigned__';un.textContent='未归属';sel.appendChild(un);
   fillSelect('aiExt',[...exts],'全部类型');
   $('aiProject').value='';$('aiExt').value='';$('aiSearch').value='';
   renderAIList();
