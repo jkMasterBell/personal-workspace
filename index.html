@@ -5657,6 +5657,7 @@ window.WorkspaceProjects={
       </div>
       <div class="ai-filters">
         <select class="select" id="aiProject"><option value="">全部项目</option></select>
+        <select class="select" id="aiCategory"><option value="">全部分类</option></select>
         <select class="select" id="aiExt"><option value="">全部类型</option></select>
         <input class="input" id="aiSearch" placeholder="🔍 标题关键词">
         <label class="ai-check"><input type="checkbox" id="aiUndistilled" checked> 只看未沉淀</label>
@@ -6023,9 +6024,10 @@ function aiProjectLabel(d){
 }
 function aiFiltered(){
   const q=$('aiSearch').value.trim().toLowerCase();
-  const p=$('aiProject').value,e=$('aiExt').value,only=$('aiUndistilled').checked;
+  const p=$('aiProject').value,c=$('aiCategory').value,e=$('aiExt').value,only=$('aiUndistilled').checked;
   const done=distilledSet();
   return aiDocs.filter(d=>{
+    if(c&&String(d.category||'')!==c)return false;
     if(p){
       const canon=window.PwSync?PwSync.canonicalProject(d.project):(d.project||'');
       if(p==='__unassigned__'){if(canon)return false;}
@@ -6050,7 +6052,7 @@ function renderAIList(){
     const main=document.createElement('div');main.className='ai-main';
     const t=document.createElement('div');t.className='ai-title';t.textContent=d.title||'(无标题)';
     const m=document.createElement('div');m.className='ai-meta';
-    [aiProjectLabel(d),aiExtOf(d),d.id].filter(Boolean).forEach(function(x){
+    [aiProjectLabel(d),d.category||'',aiExtOf(d),d.id].filter(Boolean).forEach(function(x){
       const s=document.createElement('span');s.textContent=x;m.appendChild(s);
     });
     main.append(t,m);row.append(cb,main);
@@ -6066,8 +6068,8 @@ async function openAIModal(){
   $('aiModal').classList.add('open');
   $('aiInfo').textContent='正在读取文件归档…';
   aiDocs=await loadNotesForAI();
-  const exts=new Set();
-  aiDocs.forEach(d=>exts.add(aiExtOf(d)));
+  const exts=new Set(),cats=new Set();
+  aiDocs.forEach(d=>{exts.add(aiExtOf(d));if(d.category)cats.add(d.category);});
   // 项目下拉与其他模块同口径：值为项目 ID、显示为项目名，历史项目名映射到对应 ID；分类不混入项目维度
   const sel=$('aiProject');
   sel.innerHTML='<option value="">全部项目</option>';
@@ -6075,8 +6077,9 @@ async function openAIModal(){
     const o=document.createElement('option');o.value=x.value;o.textContent=x.label;sel.appendChild(o);
   });
   const un=document.createElement('option');un.value='__unassigned__';un.textContent='未归属';sel.appendChild(un);
+  fillSelect('aiCategory',[...cats].sort(),'全部分类');
   fillSelect('aiExt',[...exts],'全部类型');
-  $('aiProject').value='';$('aiExt').value='';$('aiSearch').value='';
+  $('aiProject').value='';$('aiCategory').value='';$('aiExt').value='';$('aiSearch').value='';
   renderAIList();
 }
 /* ===== AI 沉淀：本地正文抽取与自动总结（Ollama / ApiConfig.chat） ===== */
@@ -6414,6 +6417,7 @@ function bind(){
   $('btnAIStop').onclick=cancelAutoDistill;
   bindBackdropClose($('aiModal'),closeAIModal);
   $('aiProject').onchange=renderAIList;
+  $('aiCategory').onchange=renderAIList;
   $('aiExt').onchange=renderAIList;
   $('aiSearch').oninput=renderAIList;
   $('aiUndistilled').onchange=renderAIList;
