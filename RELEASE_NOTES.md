@@ -184,3 +184,4 @@ npm start
 - `start-workspace.ps1` 改为优先读取 8080/8081 的 `/api/health` 判断就绪（`ok:true`），端口监听仅作回退；`用户手册.md` 等本地文件仍不入库。
 - AI 沉淀类型筛选改为以归档 `source_file` 的扩展名为准：下拉列出所有真实存在的类型（含 `.txt/.md/.png` 等，以及无扩展名的「其他」），不再只显示 `.docx/.pdf/.pptx`；标题中的 `V3.0`、`v3.3`、`v9.9` 等纯数字尾部视为版本号，不再误判为扩展名。仅在无源文件时才回退标题判断。
 - AI 沉淀文本格式白名单与拖放导入侧对齐：前端 `TEXT_EXT` 与 `lib/extract-text.js` 统一支持 40 种文本格式（含 `.py/.java/.jsonl/.toml/.svg/.scss/.less/.sh/.ps1` 等），此前这些格式能筛选但总结会提示「暂不支持的格式」；`.ppt/.doc/.xls` 仍明确提示另存为新格式。
+- AI 沉淀「全部项目」下拉与筛选口径统一：改用 `PwSync.projectOptions()` 生成选项（值为项目 ID、显示为项目名，历史项目名自动归一），筛选按 `canonicalProject` 匹配，不再把 `proj_...` 原始 ID 或「参考资料」等分类名混进项目维度；归档条目元信息同步显示项目名。

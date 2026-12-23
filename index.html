@@ -6018,12 +6018,15 @@ function aiExtOf(d){
   }
   return '(其他)';
 }
+function aiProjectLabel(d){
+  return (window.PwSync&&PwSync.projectLabel&&d.project)?PwSync.projectLabel(d.project):(d.project||'');
+}
 function aiFiltered(){
   const q=$('aiSearch').value.trim().toLowerCase();
   const p=$('aiProject').value,e=$('aiExt').value,only=$('aiUndistilled').checked;
   const done=distilledSet();
   return aiDocs.filter(d=>{
-    if(p&&(d.project||d.category||'')!==p)return false;
+    if(p&&(window.PwSync?PwSync.canonicalProject(d.project):(d.project||''))!==p)return false;
     if(e&&aiExtOf(d)!==e)return false;
     if(q&&!String(d.title||'').toLowerCase().includes(q))return false;
     if(only&&done.has(d.id))return false;
@@ -6043,7 +6046,7 @@ function renderAIList(){
     const main=document.createElement('div');main.className='ai-main';
     const t=document.createElement('div');t.className='ai-title';t.textContent=d.title||'(无标题)';
     const m=document.createElement('div');m.className='ai-meta';
-    [d.project||d.category||'',aiExtOf(d),d.id].filter(Boolean).forEach(function(x){
+    [aiProjectLabel(d),aiExtOf(d),d.id].filter(Boolean).forEach(function(x){
       const s=document.createElement('span');s.textContent=x;m.appendChild(s);
     });
     main.append(t,m);row.append(cb,main);
@@ -6059,9 +6062,14 @@ async function openAIModal(){
   $('aiModal').classList.add('open');
   $('aiInfo').textContent='正在读取文件归档…';
   aiDocs=await loadNotesForAI();
-  const projects=new Set(),exts=new Set();
-  aiDocs.forEach(d=>{if(d.project||d.category)projects.add(d.project||d.category);exts.add(aiExtOf(d));});
-  fillSelect('aiProject',[...projects],'全部项目');
+  const exts=new Set();
+  aiDocs.forEach(d=>exts.add(aiExtOf(d)));
+  // 项目下拉与其他模块同口径：值为项目 ID、显示为项目名，历史项目名映射到对应 ID；分类不混入项目维度
+  const sel=$('aiProject');
+  sel.innerHTML='<option value="">全部项目</option>';
+  ((window.PwSync&&PwSync.projectOptions)?PwSync.projectOptions(aiDocs):[]).forEach(function(x){
+    const o=document.createElement('option');o.value=x.value;o.textContent=x.label;sel.appendChild(o);
+  });
   fillSelect('aiExt',[...exts],'全部类型');
   $('aiProject').value='';$('aiExt').value='';$('aiSearch').value='';
   renderAIList();
